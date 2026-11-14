@@ -222,8 +222,10 @@ export default function SocialMediaPage() {
         </>
       )}
       {/* The YouTube channel belongs to the account, not to one business: it is shown with the business's other
-          connection (inside the workbench) and here whenever no single business is open. */}
-      {view === "accounts" && !(chosen && business !== "all") && <SocialYoutube />}
+          connection (inside the workbench) and here whenever no single business is open. Main site only — on the
+          social host YouTube is a normal native network (components/social-connect.tsx), so this panel would
+          offer the same channel twice. */}
+      {view === "accounts" && !isSocialSite() && !(chosen && business !== "all") && <SocialYoutube />}
     </AppPage>
   );
 }
@@ -750,7 +752,9 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
         </Notice>
       )}
 
-      {!all && tab === "accounts" && <SocialYoutube businessId={businessId} />}
+      {/* The old per-channel YouTube upload panel: main site only (on the social host YouTube connects as a
+          native network like the others, so this panel would offer the same channel twice). */}
+      {!all && tab === "accounts" && !isSocialSite() && <SocialYoutube businessId={businessId} />}
 
       {!all && tab === "accounts" && businessId && <MappingEditor businessId={businessId} defaults={data?.defaults || []} />}
 
