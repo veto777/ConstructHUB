@@ -1,6 +1,8 @@
 import { listBusinesses, pageInput, saveMapping, enqueueBulk, requestSync } from "./agency";
 import { libraryMedia } from "./library-media";
-import { ownedBusiness } from "./service";
+import { ownedBusiness, deletePostRow, duplicateSource, retryFailed } from "./service";
+import { accountsHealth, disconnectAccount } from "./accounts";
+import { listSocialLog, postLog, snippet } from "./log";
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { pool } from "../db";
@@ -68,11 +70,14 @@ const fieldMessages: Record<string, string> = {
 /**
  * POST /posts/:id/action — approve a draft (optionally with edited text), save an edited draft
  * without queueing it, or cancel a draft / queued post. "save" always carries the text.
+ * "retry" sends a failed or unconfirmed post again; "to_draft" puts a scheduled, failed, unconfirmed or
+ * cancelled post back among the drafts. Both need `confirmDuplicate` for an unconfirmed post (it may be live).
  */
 export const postActionBody = z
   .object({
-    action: z.enum(["approve", "cancel", "save"]),
+    action: z.enum(["approve", "cancel", "save", "retry", "to_draft"]),
     text: z.string().trim().min(1).max(63206).optional(),
+    confirmDuplicate: z.boolean().optional(),
   })
   .strict()
   .refine((b) => b.action !== "save" || b.text !== undefined, { path: ["text"], message: "Enter the draft text to save it." });
@@ -201,18 +206,21 @@ export function registerSocialRoutes(
   const dashboard = async (req:Request,res:Response,id:number,businessId:number|null,all=false) => {
     const q=pageInput.extend({state:z.enum(['','draft','queued','submitting','submitted','published','failed','uncertain','cancelled']).default(''),
       platform:z.string().max(30).default(''),day:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(day=>Number.isFinite(Date.parse(day))&&new Date(day).toISOString().slice(0,10)===day).optional(),
-      timezone:z.string().max(80).default('UTC'),order:z.enum(['desc','asc']).default('desc')}).parse(req.query||{});
+      timezone:z.string().max(80).default('UTC'),order:z.enum(['desc','asc']).default('desc'),
+      // One post by id: where a Logs line's "Open post" lands.
+      post:z.string().uuid().optional()}).parse(req.query||{});
     try {new Intl.DateTimeFormat('en',{timeZone:q.timezone});}catch{throw new SocialError('Invalid timezone');}
     const {rows:[c]}=await pool.query("SELECT accounts,updated_at,business_id,key_enc FROM social_connections WHERE user_id=$1 AND (business_id=$2 OR business_id IS NULL) ORDER BY business_id NULLS LAST LIMIT 1",[id,businessId]);
     const {rows:[s]}=await pool.query("SELECT settings,next_at,last_error FROM social_settings WHERE user_id=$1 AND business_id IS NOT DISTINCT FROM $2",[id,businessId]);
     const {rows:[config]}=await pool.query("SELECT destinations,sync_requested,sync_error,synced_at FROM social_business_config WHERE user_id=$1 AND business_id=$2",[id,businessId]);
-    const params=[id,businessId,all,`%${q.search}%`,q.state,q.platform,q.day||null,q.timezone];
+    const params=[id,businessId,all,`%${q.search}%`,q.state,q.platform,q.day||null,q.timezone,q.post||null];
     const where=`p.user_id=$1 AND ($3 OR p.business_id IS NOT DISTINCT FROM $2) AND
       (p.payload->'post'->'content'->>'text' ILIKE $4 OR l.business_name ILIKE $4) AND ($5='' OR p.state=$5)
       AND ($6='' OR p.payload->'post'->'content'->>'platform'=$6 OR ($6='x' AND p.payload->'post'->'content'->>'platform'='twitter'))
-      AND ($7::date IS NULL OR (COALESCE(p.scheduled_at,p.created_at) AT TIME ZONE $8)::date=$7::date)`;
+      AND ($7::date IS NULL OR (COALESCE(p.scheduled_at,p.created_at) AT TIME ZONE $8)::date=$7::date)
+      AND ($9::uuid IS NULL OR p.id=$9::uuid)`;
     const {rows:posts}=await pool.query(`SELECT p.*,l.business_name FROM social_posts p LEFT JOIN business_locations l ON l.id=p.business_id AND l.user_id=p.user_id
-      WHERE ${where} ORDER BY COALESCE(p.scheduled_at,p.created_at) ${q.order==='asc'?'ASC':'DESC'},p.id LIMIT $9 OFFSET $10`,[...params,q.limit,q.offset]);
+      WHERE ${where} ORDER BY COALESCE(p.scheduled_at,p.created_at) ${q.order==='asc'?'ASC':'DESC'},p.id LIMIT $10 OFFSET $11`,[...params,q.limit,q.offset]);
     const {rows:[count]}=await pool.query(`SELECT count(*)::int total FROM social_posts p LEFT JOIN business_locations l ON l.id=p.business_id AND l.user_id=p.user_id WHERE ${where}`,params);
     const {rows:[connections]}=await pool.query("SELECT bool_or(business_id IS NULL) AS agency, bool_or(business_id=$2) AS business FROM social_connections WHERE user_id=$1",[id,businessId]);
     const mappings=config?.destinations||[];
@@ -278,9 +286,9 @@ export function registerSocialRoutes(
   /** The ConstructHUB post (this user, this business) and the submission it was published as. */
   const nativePost = async (id: number, businessId: number | null, postId: string) => {
     const pid = z.string().uuid().parse(postId);
-    const { rows: [p] } = await pool.query("SELECT id,submission_id,state FROM social_posts WHERE id=$1 AND user_id=$2 AND business_id IS NOT DISTINCT FROM $3", [pid, id, businessId]);
+    const { rows: [p] } = await pool.query("SELECT id,submission_id,state,user_id,business_id,payload FROM social_posts WHERE id=$1 AND user_id=$2 AND business_id IS NOT DISTINCT FROM $3", [pid, id, businessId]);
     if (!p || typeof p.submission_id !== "string" || !p.submission_id.startsWith("nat_")) throw new SocialError("That post wasn't published through ConstructHUB's own connection", 404);
-    return p as { id: string; submission_id: string; state: string };
+    return p as { id: string; submission_id: string; state: string; user_id: number; business_id: number | null; payload: any };
   };
   const commentParam = z.string().regex(/^[\w.-]{1,120}$/);
   // The TikTok post panel asks this every time it opens for an account (TikTok's rule: never cached) — who is
@@ -306,21 +314,33 @@ export function registerSocialRoutes(
   route("post", "/native/posts/:postId/comments", async (req, res, id, businessId) => {
     const { message } = z.object({ message: z.string().trim().min(1, "Write a comment first").max(2200) }).strict().parse(req.body);
     const client = await direct(req, id, businessId);
-    res.json(await addComment(client, (await nativePost(id, businessId, String(req.params.postId))).submission_id, message));
+    const p = await nativePost(id, businessId, String(req.params.postId));
+    const out = await addComment(client, p.submission_id, message);
+    await postLog(p, "comment.added", "ok", snippet(message));
+    res.json(out);
   });
   route("post", "/native/posts/:postId/comments/:commentId/reply", async (req, res, id, businessId) => {
     const { message } = z.object({ message: z.string().trim().min(1, "Write a reply first").max(2200) }).strict().parse(req.body);
     const client = await direct(req, id, businessId);
-    res.json(await replyComment(client, (await nativePost(id, businessId, String(req.params.postId))).submission_id, commentParam.parse(String(req.params.commentId)), message));
+    const p = await nativePost(id, businessId, String(req.params.postId));
+    const out = await replyComment(client, p.submission_id, commentParam.parse(String(req.params.commentId)), message);
+    await postLog(p, "comment.replied", "ok", snippet(message));
+    res.json(out);
   });
   route("post", "/native/posts/:postId/comments/:commentId/hide", async (req, res, id, businessId) => {
     const { hidden } = z.object({ hidden: z.boolean() }).strict().parse(req.body);
     const client = await direct(req, id, businessId);
-    res.json(await hideComment(client, (await nativePost(id, businessId, String(req.params.postId))).submission_id, commentParam.parse(String(req.params.commentId)), hidden));
+    const p = await nativePost(id, businessId, String(req.params.postId));
+    const out = await hideComment(client, p.submission_id, commentParam.parse(String(req.params.commentId)), hidden);
+    await postLog(p, hidden ? "comment.hidden" : "comment.unhidden", "ok", hidden ? "A comment was hidden on the network." : "A hidden comment is shown again.");
+    res.json(out);
   });
   route("delete", "/native/posts/:postId/comments/:commentId", async (req, res, id, businessId) => {
     const client = await direct(req, id, businessId);
-    res.json(await deleteComment(client, (await nativePost(id, businessId, String(req.params.postId))).submission_id, commentParam.parse(String(req.params.commentId))));
+    const p = await nativePost(id, businessId, String(req.params.postId));
+    const out = await deleteComment(client, p.submission_id, commentParam.parse(String(req.params.commentId)));
+    await postLog(p, "comment.deleted", "ok", "A comment was deleted on the network.");
+    res.json(out);
   });
   // Deleting the published post: gone from the network; ConstructHUB keeps the record, without its link, saying so.
   route("delete", "/native/posts/:postId", async (req, res, id, businessId) => {
@@ -328,6 +348,7 @@ export function registerSocialRoutes(
     const p = await nativePost(id, businessId, String(req.params.postId));
     const { network } = await deletePost(client, p.submission_id);
     await pool.query("UPDATE social_posts SET public_url=NULL,error=$2,updated_at=now() WHERE id=$1", [p.id, `Deleted on ${network} from ConstructHUB on ${new Date().toLocaleDateString("en-US", { timeZone: "America/New_York" })}.`]);
+    await postLog(p, "post.deleted_on_network", "ok", `Deleted on ${network}; ConstructHUB keeps the record. ${snippet(p.payload?.post?.content?.text, 90)}`);
     res.json({ ok: true, network });
   });
   route("get", "/native/pending/:session", async (req, res, id, businessId) => res.json(await nativePending(id, businessId, z.string().regex(/^[\w-]{20,64}$/).parse(req.params.session))));
@@ -405,7 +426,10 @@ export function registerSocialRoutes(
     }
     res.json({results});
   });
-  // The queue's per-post buttons: "Save edit" (draft stays a draft), "Approve & queue", "Cancel post".
+  // "Retry all failed": up to 100 of this business's failed posts go back in the queue (never the unconfirmed ones).
+  route("post", "/posts/retry-failed", async (_req, res, id, businessId) => res.json(await retryFailed(id, businessId)));
+  // The queue's per-post buttons: "Save edit" (draft stays a draft), "Approve & queue", "Cancel post",
+  // "Retry" (failed / unconfirmed) and "Move to drafts".
   route("post", "/posts/:id/action", async (req, res, id, businessId) => {
     const body = postActionBody.parse(req.body);
     res.json(
@@ -415,9 +439,24 @@ export function registerSocialRoutes(
         body.action,
         body.text,
         businessId,
+        { confirmDuplicate: body.confirmDuplicate },
       )),
     );
   });
+  // "Duplicate": the post's text, media, destinations and per-network wording, for the composer to open as a new draft.
+  route("post", "/posts/:id/duplicate", async (req, res, id, businessId) => res.json(await duplicateSource(id, z.string().uuid().parse(req.params.id), businessId)));
+  // "Delete": a draft, a cancelled or a failed post leaves the list for good (a published one is deleted on its network: /native/posts/:postId).
+  route("delete", "/posts/:id", async (req, res, id, businessId) => res.json(await deletePostRow(id, z.string().uuid().parse(req.params.id), businessId)));
+  // Social Media > Logs: every social action of this business (or of every business, without businessId), newest first.
+  route("get", "/logs", async (req, res, id, businessId) => {
+    const q = z.object({ status: z.enum(["", "ok", "error", "info"]).default(""), platform: z.string().max(30).default(""), q: z.string().trim().max(200).default(""),
+      before: z.string().regex(/^\d{1,18}$/).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) }).parse(
+      Object.fromEntries(["status", "platform", "q", "before", "limit"].flatMap((k) => (typeof req.query?.[k] === "string" ? [[k, req.query[k]]] : []))));
+    res.json(await listSocialLog(id, businessId, q));
+  });
+  // Accounts: each connected account's health (./accounts.ts), and disconnecting one of them without the rest.
+  route("get", "/accounts/health", async (_req, res, id, businessId) => res.json(await accountsHealth(id, businessId, make)));
+  route("delete", "/accounts/:id", async (req, res, id, businessId) => res.json(await disconnectAccount(id, businessId, opaqueId.parse(req.params.id), req, make)));
   // Auto-posts settings (the schedule the worker publishes on) and on-demand AI
   // generation are the autoPosts module on top of the social tool.
   route("put", "/settings", async (req, res, id, businessId) => {

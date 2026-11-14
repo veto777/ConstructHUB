@@ -227,6 +227,7 @@ export { default as e_social_media_calendar } from "./tools/social-media.calenda
 export { default as e_social_media_compose } from "./tools/social-media.compose";
 export { default as e_social_media_google_business_profile } from "./tools/social-media.google-business-profile";
 export { default as e_social_media_inbox } from "./tools/social-media.inbox";
+export { default as e_social_media_logs } from "./tools/social-media.logs";
 export { default as e_social_media_posts } from "./tools/social-media.posts";
 export { default as e_vpn_shield_flagged_visits } from "./tools/vpn-shield.flagged-visits";
 export { default as e_vpn_shield_install_script } from "./tools/vpn-shield.install-script";

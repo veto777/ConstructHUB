@@ -9,6 +9,7 @@ import {
   postSchema,
   postPayload,
   inBlackout,
+  destinationSchema,
   type Destination,
   type AutoSettings,
   publicMediaUrl,
@@ -32,6 +33,7 @@ import { recordFailure } from "../ops/issues";
 import { getEntitlements, usersWithModule } from "../entitlements";
 import { workerInterval } from "../workers";
 import { oauthBaseUrl } from "../site-context";
+import { postLog, snippet, socialLog, pruneSocialLog } from "./log";
 export async function disconnect(userId: number, req: any, businessId: number | null = null) {
   // An Outstand connection also lets go of the accounts at Outstand (best effort; ours are deleted either way).
   const { rows: [conn] } = await pool.query("SELECT key_enc FROM social_connections WHERE user_id=$1 AND business_id IS NOT DISTINCT FROM $2", [userId, businessId]);
@@ -59,6 +61,7 @@ export async function disconnect(userId: number, req: any, businessId: number | 
       throw e;
     }
     await logActivity(req, userId, "social.disconnected");
+    await socialLog({ userId, businessId, action: "account.disconnected", status: "info", detail: "Every social account of this connection was disconnected; its drafts and scheduled posts were cancelled." });
     return { connected: false };
   });
 }
@@ -97,6 +100,7 @@ export async function outstandRefresh(userId: number, businessId: number | null)
     const kept = new Map((before as any[]).map((a) => [a.id, a]));
     const merged = now.map((a) => ({ ...a, ...(kept.get(a.id)?.boards ? { boards: kept.get(a.id).boards } : {}) }));
     await pool.query("UPDATE social_connections SET accounts=$3,updated_at=now() WHERE user_id=$1 AND business_id IS NOT DISTINCT FROM $2", [userId, scope, JSON.stringify(merged)]);
+    for (const a of merged) if (!kept.has(a.id)) await socialLog({ userId, businessId: scope, action: "account.connected", status: "ok", account: a.name, platform: a.platform, detail: "Signed in on the network; ConstructHUB can post to this account." });
     return { accounts: merged.map(({ id, platform, name }) => ({ id, platform, name })) };
   });
 }
@@ -349,12 +353,29 @@ export async function discoverPages(
     return { items:items.slice(0,25),hasMore:items.length>25 };
   });
 }
+export type PostAction = "approve" | "cancel" | "save" | "retry" | "to_draft";
+/** The states each action starts from (the worker's machine: draft | queued | submitting | submitted | published | failed | uncertain | cancelled). */
+export const POST_ACTION_STATES: Record<PostAction, readonly string[]> = {
+  approve: ["draft"], save: ["draft"], cancel: ["draft", "queued"],
+  retry: ["failed", "uncertain"], to_draft: ["queued", "failed", "uncertain", "cancelled"],
+};
+/**
+ * What the worker hands the provider as the idempotency key. A first send is the post's own id (as it always was,
+ * so posts in flight keep their submission). Every time a failed or unconfirmed post is sent again — Retry, or
+ * Move to drafts and approving it later — `attempt` goes up and the key changes with it: the native layer
+ * (social_native_submissions.idem_key) and Outstand (Idempotency-Key) answer an old key with the old, failed
+ * submission, so without a new one a retry would never reach the network. Pure.
+ */
+export const submissionKey = (id: string, attempt: number | null | undefined) => (attempt ? `${id}:r${attempt}` : String(id));
+export const UNCERTAIN_NEEDS_CONFIRM = "We don’t know whether the network received this post. Check the account first; sending it again may publish it twice.";
 export async function changePost(
   userId: number,
   id: string,
-  action: "approve" | "cancel" | "save",
+  action: PostAction,
   text?: string,
   businessId: number | null = null,
+  /** An unconfirmed post is only sent again (or put back to drafts) once the customer accepted it may be a duplicate. */
+  opts: { confirmDuplicate?: boolean } = {},
 ) {
   return userLock(userId, async () => {
     const {
@@ -366,11 +387,32 @@ export async function changePost(
     if (!p) throw new SocialError("Post not found", 404);
     // "save" keeps an edited draft a draft (the text is persisted, nothing is queued); only a
     // draft can be saved or approved, and only a draft or a queued post can be cancelled.
-    if (
-      !["draft", "queued"].includes(p.state) ||
-      (action !== "cancel" && p.state !== "draft")
-    )
-      throw new SocialError("Post already submitted or finalized", 409);
+    if (!POST_ACTION_STATES[action].includes(p.state))
+      throw new SocialError(
+        action === "retry" ? "Only a failed or unconfirmed post can be retried"
+          : action === "to_draft" ? "This post can’t be moved to drafts"
+            : "Post already submitted or finalized", 409);
+    if (action === "retry" || action === "to_draft") {
+      if (p.state === "uncertain" && !opts.confirmDuplicate) throw new SocialError(UNCERTAIN_NEEDS_CONFIRM, 409);
+      // The post follows the connection the business has now (a reconnect gives a new one); a retry also needs
+      // its account to still be there, said here instead of failing again a minute later in the worker.
+      if (action === "retry") await validateDestinations(userId, [destinationFromPayload(p.payload)], clientFactory, businessId);
+      const hash = await connection(userId, clientFactory, businessId).then((c) => c.client.hash, () => null);
+      const resend = ["failed", "uncertain"].includes(p.state);
+      const { rows: [r] } = await pool.query(
+        action === "retry"
+          ? `UPDATE social_posts SET state='queued',attempt=attempt+1,submission_id=NULL,public_url=NULL,error=NULL,notified_at=NULL,due_at=now(),
+               approved_at=COALESCE(approved_at,now()),connection_hash=COALESCE($3,connection_hash),updated_at=now() WHERE id=$1 AND user_id=$2 RETURNING *`
+          // Back to a draft: the content and the scheduled time stay (the time as a suggestion: approving it sends
+          // then, or at once when that time has passed); the error and the old submission go.
+          : `UPDATE social_posts SET state='draft',attempt=attempt+$4::int,submission_id=NULL,public_url=NULL,error=NULL,notified_at=NULL,approved_at=NULL,
+               due_at=COALESCE(scheduled_at,now()),connection_hash=COALESCE($3,connection_hash),updated_at=now() WHERE id=$1 AND user_id=$2 RETURNING *`,
+        action === "retry" ? [id, userId, hash] : [id, userId, hash, resend ? 1 : 0],
+      );
+      await postLog(r, action === "retry" ? "post.retried" : "post.to_draft", "ok",
+        `${action === "retry" ? `Attempt ${r.attempt + 1}` : "Moved back to drafts"}${p.state === "uncertain" ? " · was unconfirmed, sent again on request" : p.error ? ` · was: ${p.error}` : ""}`);
+      return r;
+    }
     if (action === "save" && text === undefined) throw new SocialError("Enter the draft text");
     if (text !== undefined) {
       const platform = p.payload.post.content.platform;
@@ -393,8 +435,65 @@ export async function changePost(
       "UPDATE social_posts SET state=$3,payload=$4,approved_at=CASE WHEN $3='queued' THEN now() ELSE approved_at END,updated_at=now() WHERE id=$1 AND user_id=$2 RETURNING *",
       [id, userId, nextState, JSON.stringify(p.payload)],
     );
+    await postLog(r, action === "approve" ? "post.approved" : action === "cancel" ? "post.cancelled" : "post.edited", "ok",
+      `${action === "approve" && text !== undefined ? "Edited and approved · " : ""}${snippet(r.payload?.post?.content?.text)}`);
     return r;
   });
+}
+/** Remove a draft, a cancelled or a failed post from the list for good (our row only; nothing is on a network). */
+export async function deletePostRow(userId: number, id: string, businessId: number | null = null) {
+  return userLock(userId, async () => {
+    const { rows: [p] } = await pool.query("SELECT * FROM social_posts WHERE id=$1 AND user_id=$2 AND business_id IS NOT DISTINCT FROM $3", [id, userId, businessId]);
+    if (!p) throw new SocialError("Post not found", 404);
+    if (!["draft", "cancelled", "failed"].includes(p.state))
+      throw new SocialError(p.state === "published" ? "A published post is deleted on its network, not here" : "Only drafts, cancelled and failed posts can be deleted", 409);
+    await pool.query("DELETE FROM social_posts WHERE id=$1 AND user_id=$2", [id, userId]);
+    await postLog(p, "post.deleted", "ok", `${p.state === "draft" ? "Draft" : p.state === "failed" ? "Failed post" : "Cancelled post"} removed · ${snippet(p.payload?.post?.content?.text)}`);
+    return { ok: true };
+  });
+}
+/** A stored payload → the composer's destination (the reverse of shared/social.ts postPayload's target). Pure. */
+export function composerDestination(payload: any): Destination {
+  const t = payload?.post?.target ?? {}, platform = payload?.post?.content?.platform;
+  const board = t.boardId ?? t.subreddit ?? t.blog;
+  return destinationSchema.parse({
+    accountId: payload.post.accountId, platform,
+    ...(t.pageId ? { pageId: t.pageId } : {}), ...(board ? { boardId: board } : {}),
+    ...(typeof t.title === "string" && t.title ? { title: t.title } : {}),
+    ...(platform === "youtube" && t.privacyStatus ? { privacy: t.privacyStatus } : {}),
+    ...(platform === "tiktok" ? { tiktokPrivacy: t.privacyLevel ?? "", allowComment: t.disabledComments === false, allowDuet: t.disabledDuet === false,
+      allowStitch: t.disabledStitch === false, isBrandedContent: !!t.isBrandedContent, isYourBrand: !!t.isYourBrand } : {}),
+  });
+}
+/**
+ * "Duplicate": any post, in any state, as a fresh composition — the text, the media, every destination it was
+ * composed for (the rows of its request) and each network's own wording as a tweak. Nothing is stored: the page
+ * opens it in the composer, and saving or posting from there makes the new post under a new request id.
+ */
+export async function duplicateSource(userId: number, id: string, businessId: number | null = null) {
+  const { rows: [p] } = await pool.query("SELECT * FROM social_posts WHERE id=$1 AND user_id=$2 AND business_id IS NOT DISTINCT FROM $3", [id, userId, businessId]);
+  if (!p) throw new SocialError("Post not found", 404);
+  const { rows: group } = await pool.query("SELECT id,payload FROM social_posts WHERE user_id=$1 AND business_id IS NOT DISTINCT FROM $2 AND request_id=$3 ORDER BY created_at,id", [userId, businessId, p.request_id]);
+  const text: string = p.payload.post.content.text;
+  const tweaks: Record<string, string> = {};
+  const destinations: Destination[] = [];
+  for (const g of [p, ...group.filter((g) => g.id !== p.id)]) {
+    try { destinations.push(composerDestination(g.payload)); } catch { continue; } // a stored target today's composer cannot express is left out
+    const own = g.payload.post.content.text;
+    if (own !== text && tweaks[g.payload.post.content.platform] === undefined) tweaks[g.payload.post.content.platform] = own;
+  }
+  await postLog(p, "post.duplicated", "info", `Opened as a new draft · ${snippet(text)}`);
+  return { text, tweaks, destinations, mediaUrls: (p.payload.post.content.mediaUrls ?? []) as string[], scheduledAt: p.scheduled_at as Date | null };
+}
+/** "Retry all failed": up to 100 of the business's failed posts, oldest first. Unconfirmed ones are never retried in bulk. */
+export async function retryFailed(userId: number, businessId: number | null = null) {
+  const { rows } = await pool.query("SELECT id FROM social_posts WHERE user_id=$1 AND business_id IS NOT DISTINCT FROM $2 AND state='failed' ORDER BY updated_at LIMIT 100", [userId, businessId]);
+  const results: { id: string; ok: boolean; error?: string }[] = [];
+  for (const p of rows) {
+    try { await changePost(userId, p.id, "retry", undefined, businessId); results.push({ id: p.id, ok: true }); }
+    catch (e) { results.push({ id: p.id, ok: false, error: e instanceof SocialError ? e.message : "Could not retry post" }); }
+  }
+  return { results };
 }
 export async function saveSettings(userId: number, raw: unknown, businessId: number | null = null, bulkJobId?: string) {
   await ownedBusiness(userId,businessId);
@@ -596,6 +695,7 @@ export async function generateDue(
       [userId, next, businessId],
     );
     await c.query("COMMIT");
+    for (const p of posts) await postLog(p, "ai.draft_generated", "ok", `${p.state === "draft" ? "Draft for your approval" : "Queued to publish (fully automatic)"} · ${source.source} · ${snippet(text)}`);
     return posts;
   } catch (e) {
     await c.query("ROLLBACK");
@@ -614,10 +714,11 @@ export async function workerUser(
     await notifyPostEvents(c,userId,businessId);
     const { client } = await connection(userId, make, businessId);
     // A process may have died after submitting but before saving the acknowledgement. Never re-POST it.
-    await c.query(
-      "UPDATE social_posts SET state='uncertain',error='Submission interrupted. Check the social account before creating another post.',updated_at=now() WHERE user_id=$1 AND business_id IS NOT DISTINCT FROM $2 AND state='submitting'",
+    const { rows: interrupted } = await c.query(
+      "UPDATE social_posts SET state='uncertain',error='Submission interrupted. Check the social account before creating another post.',updated_at=now() WHERE user_id=$1 AND business_id IS NOT DISTINCT FROM $2 AND state='submitting' RETURNING *",
       [userId,businessId],
     );
+    for (const p of interrupted) await postLog(p, "post.uncertain", "error", p.error);
     try {
       if (modules.autoPosts) await generateDue(c, userId, generate, false, businessId);
     } catch (e) {
@@ -660,11 +761,13 @@ export async function workerUser(
         inBlackout(autoSchema.parse(setting.settings))
       ) {
         await c.query("UPDATE social_posts SET due_at=now()+interval '15 minutes' WHERE id=$1",[p.id]);
+        await postLog(p, "post.deferred", "info", "Held back during this business’s blackout hours; it goes out when they end.", { dedupeMinutes: 720 });
         continue;
       }
       try {
         if (p.connection_hash && p.connection_hash !== client.hash) {
           await c.query("UPDATE social_posts SET state='uncertain',error='The social connection changed. Check whether the original post went out before creating another one.',updated_at=now() WHERE id=$1",[p.id]);
+          await postLog(p, "post.uncertain", "error", "The social connection changed. Check whether the original post went out before creating another one.");
           continue;
         }
         if (p.state === "queued") {
@@ -673,18 +776,22 @@ export async function workerUser(
             "UPDATE social_posts SET state='submitting',updated_at=now() WHERE id=$1",
             [p.id],
           );
-          // The post's own id makes a retried submission safe: the provider answers it once.
-          const sent = await client.submit(p.payload, String(p.id));
+          // The post's own id makes a repeated submission safe: the provider answers it once. A post the customer
+          // retried carries its attempt in the key (submissionKey), so that one really is sent again.
+          const sent = await client.submit(p.payload, submissionKey(p.id, p.attempt));
           await c.query(
             "UPDATE social_posts SET state='submitted',submission_id=$2,due_at=now()+interval '30 seconds',error=NULL,updated_at=now() WHERE id=$1",
             [p.id, sent.submissionId],
           );
+          await postLog(p, "post.submit", "info", `Sent to the network${p.attempt ? ` (attempt ${p.attempt + 1})` : ""}; waiting for it to confirm.`);
         } else {
           const got = await client.status(p.submission_id);
           await c.query(
             "UPDATE social_posts SET state=$2,public_url=$3,error=$4,due_at=now()+interval '60 seconds',updated_at=now() WHERE id=$1",
             [p.id, got.state, got.publicUrl, got.error],
           );
+          if (got.state === "published") await postLog(p, "post.published", "ok", got.publicUrl ?? "Published (the network gave no link).");
+          else if (got.state === "failed") await postLog(p, "post.failed", "error", got.error ?? "The network reported a failed post.");
         }
       } catch (e) {
         const rate = e instanceof SocialError && e.status === 429;
@@ -706,6 +813,10 @@ export async function workerUser(
               : "Social publishing failed; check the post before sending it again",
           ],
         );
+        const said = e instanceof SocialError ? e.message : "Social publishing failed; check the post before sending it again";
+        if (state === "queued") await postLog(p, "post.deferred", "info", `${said} Trying again in a minute.`, { dedupeMinutes: 30 });
+        else if (state === "submitted") await postLog(p, "post.status_check", "info", `Couldn’t read the post’s status: ${said}`, { dedupeMinutes: 60 });
+        else await postLog(p, state === "failed" ? "post.failed" : "post.uncertain", "error", said);
         if (rate) break;
       }
     }
@@ -784,11 +895,14 @@ export function startSocialWorker() {
   if (process.env.SOCIAL_WORKER_DISABLED === "true") return;
   return workerInterval(
     "Social worker",
-    () =>
-      runSocialWorker().catch((e) => {
+    () => {
+      // Social Media > Logs keeps 90 days: asked on every tick, done at most once an hour (./log.ts).
+      void pruneSocialLog();
+      return runSocialWorker().catch((e) => {
         console.error("Social worker tick failed");
         void recordFailure("job", "Social worker tick", e);
-      }),
+      });
+    },
     15000,
   ).timer;
 }

@@ -50,6 +50,16 @@ export async function ensureSocialSchema() {
     CREATE INDEX IF NOT EXISTS social_bulk_due ON social_bulk_jobs(id) WHERE state='queued';
     CREATE INDEX IF NOT EXISTS social_bulk_owner ON social_bulk_jobs(user_id,id DESC);
     CREATE INDEX IF NOT EXISTS social_business_owner ON social_business_config(user_id,business_id);
+    -- Retrying a failed or unconfirmed post sends it under a new idempotency identity (service.ts submissionKey).
+    ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS attempt integer NOT NULL DEFAULT 0;
+    -- Social Media > Logs (./log.ts). post_id has no foreign key: a deleted draft keeps its history.
+    CREATE TABLE IF NOT EXISTS social_log (
+      id bigserial PRIMARY KEY, user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      business_id integer REFERENCES business_locations(id) ON DELETE CASCADE,
+      post_id uuid, account text, platform text, action text NOT NULL, status text NOT NULL DEFAULT 'info',
+      detail text, created_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS social_log_owner ON social_log(user_id,business_id,created_at DESC);
   `);
   await ensureNativeSchema();
 }

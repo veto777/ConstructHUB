@@ -179,6 +179,10 @@ export class OutstandClient implements SocialClient {
     const d = await call("POST", `/v1/social-accounts/pending/${encodeURIComponent(session)}/finalize`, { selectedPageIds: pageIds });
     return Array.isArray(d?.connectedAccounts) ? d.connectedAccounts.length : 0;
   }
+  /** "Disconnect this account": Outstand lets go of one account (the others stay). */
+  async remove(id: string): Promise<void> {
+    await call("DELETE", `/v1/social-accounts/${encodeURIComponent(id)}`);
+  }
   async removeAll(): Promise<number> {
     let n = 0;
     for (const a of await this.accounts()) { await call("DELETE", `/v1/social-accounts/${encodeURIComponent(a.id)}`).catch(() => null); n++; }

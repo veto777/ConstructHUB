@@ -33,6 +33,8 @@ import { SocialYoutube } from "@/components/social-youtube";
 import { YouTubePostPanel, youtubeProblem } from "@/components/social-youtube-post";
 import { SocialConnect } from "@/components/social-connect";
 import { SocialAccountStats, SocialPostInsights } from "@/components/social-insights";
+import { SocialLogs } from "@/components/social-logs";
+import { SocialAccountsTable, SocialReconnectBanner } from "@/components/social-accounts";
 import { useLocation } from "wouter";
 import { ToolBarSlot } from "@/components/tool/shell";
 import { socialHref, socialViewOf, type SocialView } from "@/components/social-tool/nav";
@@ -106,6 +108,7 @@ const VIEW_HEAD: Record<SocialView, [string, string]> = {
   calendar: ["Calendar", "Every post by day. Times are in your browser's timezone."],
   compose: ["New post", "Write once — every chosen account gets its own version."],
   posts: ["Posts", "Drafts, scheduled, published and failed posts, newest first."],
+  logs: ["Logs", "Everything that happened to your posts and accounts, newest first."],
   analytics: ["Analytics", "Followers, reach and engagement for each connected account, and your published posts."],
   inbox: ["Inbox", "Comments on your published posts. Open Comments on a post to reply, hide or delete."],
   accounts: ["Accounts", "Connect your social accounts and choose where posts go."],
@@ -230,7 +233,10 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
   const [sourceOffset, setSourceOffset] = useState(0), [sourceSearch, setSourceSearch] = useState("");
   const [mediaOffset, setMediaOffset] = useState(0), [mediaSearch, setMediaSearch] = useState("");
   const scope = businessId ? `businessId=${businessId}` : "";
-  const qs = new URLSearchParams({ offset: String(offset), search: postSearch, state: postState, platform: postPlatform, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(businessId ? { businessId: String(businessId) } : {}), ...(calendarDate ? { day: calendarDate } : {}) });
+  // ?post=<id>: one post, where a Logs line's "Open post" lands (Posts view only).
+  const [postParam, setPostParam] = useUrlParam("post");
+  const onePost = view === "posts" && postParam && /^[0-9a-f-]{36}$/i.test(postParam) ? postParam : "";
+  const qs = new URLSearchParams({ offset: String(offset), search: postSearch, state: postState, platform: postPlatform, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(businessId ? { businessId: String(businessId) } : {}), ...(calendarDate ? { day: calendarDate } : {}), ...(onePost ? { post: onePost } : {}) });
   const { data, error, isLoading, dataUpdatedAt, refetch } = useQuery<any>({ queryKey: ["/api/social", accountId, businessId, all, qs.toString()], refetchInterval: 15000, queryFn: async () => (await apiRequest("GET", `/api/social${all ? "/calendar" : ""}?${qs}`)).json() });
   // Prune the bulk selection against post state on every refetch (mirrors the draftEdits release
   // effect on the row): once a post leaves draft/queued its checkbox vanishes, so keeping it selected
@@ -279,9 +285,9 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
   const businessSummary = [...businessCounts.entries()].map(([name, n]) => `${name} (${n})`).join(", ");
   // Which section the view shows; the all-clients view has only the calendar and the posts.
   const [, navigate] = useLocation();
-  const VIEW_TAB: Record<SocialView, string> = { overview: "overview", calendar: "calendar", compose: "compose", posts: "queue", analytics: "queue", inbox: "queue", accounts: "accounts", auto: "auto", guides: "guides" };
-  // All clients: the calendar, posts, inbox and analytics lists and the guides cover every business; the rest need one.
-  const tab = all ? (view === "calendar" ? "calendar" : view === "guides" ? "guides" : ["posts", "inbox", "analytics"].includes(view) ? "queue" : "one-business") : VIEW_TAB[view];
+  const VIEW_TAB: Record<SocialView, string> = { overview: "overview", calendar: "calendar", compose: "compose", posts: "queue", logs: "logs", analytics: "queue", inbox: "queue", accounts: "accounts", auto: "auto", guides: "guides" };
+  // All clients: the calendar, posts, logs, inbox and analytics lists and the guides cover every business; the rest need one.
+  const tab = all ? (view === "calendar" ? "calendar" : view === "guides" ? "guides" : view === "logs" ? "logs" : ["posts", "inbox", "analytics"].includes(view) ? "queue" : "one-business") : VIEW_TAB[view];
   const setTab = (v: string) => navigate(socialHref(v === "queue" ? "posts" : (v as SocialView), all ? "all" : String(businessId)));
   // Posts: the menu's All / Drafts / Scheduled / Published / Failed is ?state=; Inbox and Analytics list published posts.
   const [stateParam] = useUrlParam("state");
@@ -291,7 +297,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
     if (want !== null) { setPostState(want); setOffset(0); }
   }, [view, stateParam]);
   const queueTop = useRef<HTMLElement>(null);
-  const queuePosts = latestPostsFirst(data?.posts || [], offset === 0 && !postSearch && !postState && !postPlatform && !calendarDate ? latestPosts : []);
+  const queuePosts = latestPostsFirst(data?.posts || [], offset === 0 && !postSearch && !postState && !postPlatform && !calendarDate && !onePost ? latestPosts : []);
   useEffect(() => {
     if (tab === "queue") queueTop.current?.scrollIntoView({ block: "start" });
   }, [tab, isLoading]);
@@ -444,6 +450,39 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
     setDestinations((ds) =>
       ds.map((d) => (d.accountId === id ? { ...d, ...patch } : d)),
     );
+  }
+  // "Duplicate" (any post, any state): its text, media, destinations and per-network wording open in the composer
+  // as a new draft; saving or posting from there makes the new post. A composition already in progress for that
+  // business is only replaced after a yes, and one still awaiting confirmation is never replaced.
+  type DuplicateSource = { text: string; tweaks: Record<string, string>; destinations: Destination[]; mediaUrls: string[] };
+  const [pendingDuplicate, setPendingDuplicate] = useState<{ source: DuplicateSource; business: string } | null>(null);
+  function openDuplicate(source: DuplicateSource, business: string) {
+    const draft = { text: source.text, tweaks: source.tweaks, destinations: withoutLegacyTikTok(source.destinations), mediaText: source.mediaUrls.join("\n"), schedule: "" };
+    setPendingDuplicate(null);
+    if (business === businessKey) {
+      restoredRef.current = true;
+      setText(draft.text); setTweaks(draft.tweaks); setDestinations(draft.destinations); setMediaText(draft.mediaText); setSchedule("");
+    } else saveComposerDraft(accountId, business, draft);
+    toast({ title: "Copied into New post", description: "Edit it, then save it as a draft, schedule it or post it." });
+    navigate(socialHref("compose", business));
+  }
+  async function duplicate(p: any) {
+    if (!p.business_id) { toast({ title: "Can’t duplicate this post", description: "It isn’t assigned to a business, and posts are written for one business.", variant: "destructive" }); return; }
+    const business = String(p.business_id);
+    const inProgress = business === businessKey ? { text, submission } : loadComposerDraft(accountId, business);
+    if (inProgress?.submission) { toast({ title: "Finish the post in New post first", description: "A submission there is still awaiting confirmation. Retry it, then duplicate.", variant: "destructive" }); return; }
+    try {
+      const source: DuplicateSource = await mutation.mutateAsync({ path: `/posts/${p.id}/duplicate?businessId=${p.business_id}`, success: false });
+      if (inProgress?.text?.trim()) setPendingDuplicate({ source, business });
+      else openDuplicate(source, business);
+    } catch { /* the mutation already said why */ }
+  }
+  async function retryAllFailed() {
+    try {
+      const { results } = await mutation.mutateAsync({ path: "/posts/retry-failed", success: false });
+      const ok = results.filter((r: any) => r.ok).length;
+      toast({ title: !results.length ? "No failed posts to retry" : ok === results.length ? `${ok} failed post${ok === 1 ? "" : "s"} queued again` : `${ok} of ${results.length} failed posts queued again` });
+    } catch { /* the mutation already said why */ }
   }
   /** The Google copy of the post, as the Posts page queues it (server/gbp/content.ts enqueue): one standard post for
    *  this location, the Media Library photo if one was picked, first publish at the schedule time or now. */
@@ -618,6 +657,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
         </div>
       )}
 
+      {!all && tab === "overview" && <SocialReconnectBanner businessId={businessId} business={String(businessId)} />}
       {!all && tab === "overview" && <SocialOverview business={String(businessId)} businessId={businessId} accounts={accounts} />}
       {!all && tab === "overview" && <SocialWeek businessId={businessId} all={false} business={String(businessId)} />}
       {tab === "one-business" && (
@@ -632,6 +672,11 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
       {!all && (tab === "overview" || view === "analytics") && data?.native && data?.provider === "native" && accounts.length > 0 && <SocialAccountStats businessId={businessId} />}
       {!all && tab === "accounts" && !data?.native && data?.outstand && (
         <SocialConnect businessId={businessId} networks={data.outstand.networks} accounts={data?.provider === "outstand" ? accounts : []} connected={data?.provider === "outstand" && !!data?.connected} />
+      )}
+
+      {/* Each connected account's health, with Reconnect / Refresh / Disconnect this account (components/social-accounts.tsx). */}
+      {!all && tab === "accounts" && !!data?.connected && (data?.native || data?.outstand) && (
+        <SocialAccountsTable businessId={businessId} networks={(data.provider === "native" ? data.native?.networks : data.outstand?.networks) ?? []} />
       )}
 
       {!all && tab === "accounts" && data && !data.outstand && !data.native && (
@@ -976,16 +1021,21 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                 </label>
               </>}
             />
+            {onePost && (
+              <Notice tone="info" testId="notice-social-one-post" action={<GooglePill size="sm" label="Show all posts" onClick={() => setPostParam(null)} />}>
+                Showing the one post you opened from Logs.
+              </Notice>
+            )}
             {!error && !queuePosts.length && (
               <p className="text-sm text-muted-foreground" data-testid="text-social-posts-empty">
-                {postSearch || (postState && !publishedView) || postPlatform || calendarDate
+                {onePost ? "That post is no longer in the list (it may have been deleted)." : postSearch || (postState && !publishedView) || postPlatform || calendarDate
                   ? "No posts match your search or filters."
                   : view === "inbox" ? "No published posts yet, so there are no comments to answer. Comments on your published posts show up here."
                   : view === "analytics" ? "No published posts yet. Once a post is published, it shows here next to your accounts’ reach and engagement."
                   : "No posts yet. Compose your first update or generate an AI draft."}
               </p>
             )}
-            {showSample({ isLoading, isError: !!error, total: queuePosts.length, filtered: !!(postSearch || postState || postPlatform || calendarDate), page: offset }) && (
+            {showSample({ isLoading, isError: !!error, total: queuePosts.length, filtered: !!(postSearch || postState || postPlatform || calendarDate || onePost), page: offset }) && (
               <SamplePreview what="what your posts list looks like" testId="sample-social-posts"
                 cta={!all && <GooglePill size="sm" variant="solid" href={socialHref("compose", String(businessId))} label="Write a post" />}>
                 <GoogleList>
@@ -1004,6 +1054,10 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
               <GooglePill size="sm" disabled={!selectedPosts.length} onClick={() => { setSelected({}); setBulkFailed([]); }} label="Clear selection" testId="button-clear-selection" />
               <GooglePill size="sm" disabled={!selectedPosts.length || selectedPosts.length > 100 || mutation.isPending || selectedDirty > 0} onClick={() => mutation.mutate({ path: "/posts/bulk-action", body: { ids: selectedPosts, action: "approve" }, success: "Selected drafts approved" })} label="Approve selected drafts" />
               <GooglePill size="sm" disabled={!selectedPosts.length || selectedPosts.length > 100 || mutation.isPending} onClick={() => setConfirmBulkCancel(true)} label="Cancel selected posts" />
+              {/* Failed posts go back in the queue together, up to 100 (never the unconfirmed ones: those are confirmed one by one). */}
+              {!all && (postState === "failed" || queuePosts.some((p: any) => p.state === "failed")) && (
+                <GooglePill size="sm" disabled={mutation.isPending} onClick={() => void retryAllFailed()} label="Retry all failed" testId="button-retry-all-failed" />
+              )}
             </div>
             <p className="text-xs text-muted-foreground">{selectedPosts.length} selected (up to 100 per action). Approve publishes each saved draft as written.</p>
             {selectedDirty > 0 && (
@@ -1028,16 +1082,35 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                   pending={mutation.isPending}
                   draft={draftEdits[p.id]}
                   onEdit={(value) => onEditDraft(p.id, value)}
-                  action={(action, text) =>
+                  action={(action, text, confirmDuplicate) =>
                     mutation.mutate({
                       path: `/posts/${p.id}/action${p.business_id ? `?businessId=${p.business_id}` : "?"}`,
-                      success: action === "approve" ? "Draft approved and queued" : action === "save" ? "Draft saved" : "Post cancelled",
-                      body: { action, ...(text ? { text } : {}) },
+                      success: action === "approve" ? "Draft approved and queued" : action === "save" ? "Draft saved" : action === "retry" ? "Post queued again" : action === "to_draft" ? "Moved to drafts" : "Post cancelled",
+                      body: { action, ...(text ? { text } : {}), ...(confirmDuplicate ? { confirmDuplicate: true } : {}) },
                     })
                   }
+                  /* Retry / Move to drafts / Duplicate / Delete belong to the Posts list; Analytics and Inbox only read published posts. */
+                  more={publishedView ? undefined : {
+                    duplicate: () => void duplicate(p),
+                    remove: () => { onEditDraft(p.id, undefined); mutation.mutate({ path: `/posts/${p.id}${p.business_id ? `?businessId=${p.business_id}` : "?"}`, method: "DELETE", success: "Post deleted" }); },
+                  }}
                 />
               ))}
             </GoogleList>}
+            <AlertDialog open={!!pendingDuplicate} onOpenChange={(open) => { if (!open) setPendingDuplicate(null); }}>
+              <AlertDialogContent data-testid="dialog-duplicate-replace">
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Replace the post you are writing?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    New post already has text in it for this business. Duplicating replaces that text, its media and its chosen accounts with a copy of this post.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Keep what I wrote</AlertDialogCancel>
+                  <AlertDialogAction onClick={() => { if (pendingDuplicate) openDuplicate(pendingDuplicate.source, pendingDuplicate.business); }} data-testid="button-duplicate-replace-confirm">Replace with the copy</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
             <AlertDialog open={confirmBulkCancel} onOpenChange={setConfirmBulkCancel}>
               <AlertDialogContent data-testid="dialog-bulk-cancel-posts">
                 <AlertDialogHeader>
@@ -1422,6 +1495,8 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
         </>
       )}
 
+      {tab === "logs" && <SocialLogs businessId={businessId} all={all} />}
+
       {tab === "guides" && <GuidesContent />}
     </div>
   );
@@ -1433,6 +1508,7 @@ function PostRow({
   onSelect,
   pending,
   action,
+  more,
   draft,
   onEdit,
 }: {
@@ -1440,7 +1516,9 @@ function PostRow({
   selected: boolean;
   onSelect: (checked: boolean) => void;
   pending: boolean;
-  action: (a: "approve" | "cancel" | "save", text?: string) => void;
+  action: (a: "approve" | "cancel" | "save" | "retry" | "to_draft", text?: string, confirmDuplicate?: boolean) => void;
+  /** Duplicate and Delete (with Retry and Move to drafts) — the Posts list only. */
+  more?: { duplicate: () => void; remove: () => void };
   /** The draft's text edited but not saved yet, hoisted above the row so it survives unmounting. */
   draft?: string;
   onEdit: (value: string | undefined) => void;
@@ -1456,6 +1534,9 @@ function PostRow({
     if (draft !== undefined && (p.state !== "draft" || draft === saved)) onEdit(undefined);
   }, [draft, saved, p.state, onEdit]);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  // Sending an unconfirmed post again (it may already be live) and deleting a post both ask first.
+  const [confirm, setConfirm] = useState<"retry" | "to_draft" | "delete" | null>(null);
+  const platformName = networkName(p.payload.post.content.platform);
   const when = new Date(p.scheduled_at || p.created_at || p.due_at);
   return (
     <article className="g-card space-y-2" data-testid={`card-post-${p.id}`}>
@@ -1531,6 +1612,41 @@ function PostRow({
             testId={`button-post-cancel-${p.id}`}
           />
         )}
+        {more && ["failed", "uncertain"].includes(p.state) && (
+          <GooglePill
+            variant="solid"
+            disabled={pending}
+            onClick={() => (p.state === "uncertain" ? setConfirm("retry") : action("retry"))}
+            label="Retry"
+            testId={`button-post-retry-${p.id}`}
+          />
+        )}
+        {more && ["queued", "failed", "uncertain", "cancelled"].includes(p.state) && (
+          <GooglePill
+            disabled={pending}
+            onClick={() => (p.state === "uncertain" ? setConfirm("to_draft") : action("to_draft"))}
+            label="Move to drafts"
+            testId={`button-post-to-draft-${p.id}`}
+          />
+        )}
+        {more && (
+          <GooglePill
+            disabled={pending || !p.business_id}
+            title={p.business_id ? "Open a copy of this post in New post" : "This post isn’t assigned to a business"}
+            onClick={more.duplicate}
+            label="Duplicate"
+            testId={`button-post-duplicate-${p.id}`}
+          />
+        )}
+        {more && ["draft", "cancelled", "failed"].includes(p.state) && (
+          <GooglePill
+            variant="quiet"
+            disabled={pending}
+            onClick={() => setConfirm("delete")}
+            label="Delete"
+            testId={`button-post-delete-${p.id}`}
+          />
+        )}
         {p.public_url && (
           <GooglePill icon={ExternalLink} href={p.public_url} external label="View published post" />
         )}
@@ -1557,6 +1673,32 @@ function PostRow({
           <AlertDialogFooter>
             <AlertDialogCancel>Keep it</AlertDialogCancel>
             <AlertDialogAction onClick={() => { setConfirmCancel(false); action("cancel"); }} data-testid={`button-post-cancel-confirm-${p.id}`}>Cancel post</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={confirm !== null} onOpenChange={(open) => { if (!open) setConfirm(null); }}>
+        <AlertDialogContent data-testid={`dialog-post-${confirm ?? "confirm"}-${p.id}`}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {confirm === "delete" ? `Delete this ${p.state === "draft" ? "draft" : p.state === "failed" ? "failed post" : "cancelled post"}?` : confirm === "retry" ? "Send this post again?" : "Move this post back to drafts?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirm === "delete"
+                ? `It is removed from your posts for good. Nothing changes on ${platformName}. This can't be undone.`
+                : <>
+                  We don&rsquo;t know whether {platformName} received this post. <strong>Check the account first</strong>: if it is already there,
+                  {confirm === "retry" ? " sending it again publishes it a second time." : " approving the draft later publishes it a second time."}
+                </>}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{confirm === "delete" ? "Keep it" : "Not yet"}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => { const what = confirm; setConfirm(null); if (what === "delete") more?.remove(); else if (what) action(what, undefined, true); }}
+              data-testid={`button-post-confirm-${p.id}`}
+            >
+              {confirm === "delete" ? "Delete" : confirm === "retry" ? "I checked — send it again" : "I checked — move to drafts"}
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

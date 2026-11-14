@@ -21,6 +21,7 @@ import { encryptToken, decryptToken } from "../gbp/token-crypto";
 const enc = (v: string): string => { const b = encryptToken(v); if (!b) throw new SocialError("Social connections can't be stored right now", 503); return b; };
 const dec = (v: string): string => { const t = decryptToken(v); if (!t) throw new SocialError("This account's saved sign-in can't be read; reconnect it", 409); return t; };
 import { SocialError } from "./client";
+import { socialLogTenant } from "./log";
 import { isPlatformAdmin } from "../admin";
 import type { PostPayload, SocialAccount, SocialClient, StatusResult, SubmitResult, UploadStart } from "./provider";
 import { netConfigured, netExchange, netPublish, netRead, netRefresh, needsRefresh, netScopes, tiktokCreatorInfo, tiktokRevoke, blueskyLogin, pinterestBoards, redditSubreddits, tumblrBlogs, linkedinPages, mastodonExchange, mastodonDelete, type CreatorInfo, type NetApi } from "./native-nets";
@@ -278,6 +279,7 @@ async function upsertAccount(tenant: string, platform: string, externalId: strin
      ON CONFLICT(tenant,platform,external_id) DO UPDATE SET name=$5,picture=$6,parent_id=$7,token_enc=$8,scopes=$9,api=$10,refresh_enc=$11,token_expires_at=$12,owner_user_id=COALESCE($13,social_native_accounts.owner_user_id),oauth_enc=$14,needs_reconnect=false,last_error=null,updated_at=now()`,
     [randomUUID(), tenant, platform, externalId, name.slice(0, 200), picture, parentId, enc(token), JSON.stringify(more.scopes ?? META_SCOPES),
      more.api ?? "meta", more.refresh ? enc(more.refresh) : null, more.expiresAt ?? null, more.owner ?? null, more.oauthEnc ?? null]);
+  await socialLogTenant(tenant, { action: "account.connected", status: "ok", account: name, platform, detail: "Signed in on the network; ConstructHUB can post to this account." });
 }
 
 /** Back from Instagram login, Threads or TikTok: the signed-in account is connected straight away (no page to pick). */
@@ -323,6 +325,14 @@ export async function removeNativeAccounts(tenant: string): Promise<number> {
   const { rowCount } = await pool.query("DELETE FROM social_native_accounts WHERE tenant=$1", [tenant]);
   await pool.query("DELETE FROM social_native_pending WHERE tenant=$1", [tenant]);
   return rowCount ?? 0;
+}
+
+/** "Disconnect this account": one connected account goes, with its tokens (TikTok is told to revoke them). The caller tidies posts and mappings (./accounts.ts). */
+export async function removeNativeAccount(tenant: string, id: string): Promise<{ name: string; platform: string } | null> {
+  const { rows: [a] } = await pool.query("DELETE FROM social_native_accounts WHERE tenant=$1 AND id=$2 RETURNING name,platform,api,token_enc", [tenant, id]);
+  if (!a) return null;
+  if (a.api === "tiktok") await revokeTikTok([a]);
+  return { name: a.name, platform: a.platform };
 }
 
 /**
@@ -414,7 +424,7 @@ export class NativeClient implements SocialClient {
         return token;
       } catch (e) {
         await db.query("ROLLBACK");
-        await this.markReconnect(acct.id, e);
+        await this.markReconnect(acct.id, e, true);
         throw e;
       } finally { db.release(); }
     }
@@ -426,10 +436,16 @@ export class NativeClient implements SocialClient {
       await pool.query("UPDATE social_native_accounts SET token_enc=$3,refresh_enc=$4,token_expires_at=$5,updated_at=now() WHERE tenant=$1 AND id=$2",
         [this.tenant, acct.id, enc(f.token), f.refresh ? enc(f.refresh) : acct.refresh_enc, f.expiresAt]);
       return f.token;
-    } catch (e) { await this.markReconnect(acct.id, e); throw e; }
+    } catch (e) { await this.markReconnect(acct.id, e, true); throw e; }
   }
-  private async markReconnect(accountId: string, e: unknown) {
-    if ((e as any)?.reconnect) await pool.query("UPDATE social_native_accounts SET needs_reconnect=true,last_error=$3,updated_at=now() WHERE tenant=$1 AND id=$2", [this.tenant, accountId, String((e as Error).message).slice(0, 300)]);
+  private async markReconnect(accountId: string, e: unknown, refreshing = false) {
+    const said = String((e as Error)?.message ?? "").slice(0, 300);
+    // Social Media > Logs (./log.ts): a token that would not refresh, and the moment an account starts asking to be reconnected (once, not on every later call).
+    if (refreshing) await socialLogTenant(this.tenant, { action: "account.token_refresh_failed", status: "error", accountId, detail: said, dedupeMinutes: 360 });
+    if (!(e as any)?.reconnect) return;
+    const { rows: [a] } = await pool.query(`UPDATE social_native_accounts SET needs_reconnect=true,last_error=$3,updated_at=now() WHERE tenant=$1 AND id=$2
+      RETURNING name,platform,(SELECT o.needs_reconnect FROM social_native_accounts o WHERE o.tenant=$1 AND o.id=$2) AS was`, [this.tenant, accountId, said]);
+    if (a && !a.was) await socialLogTenant(this.tenant, { action: "account.needs_reconnect", status: "error", account: a.name, platform: a.platform, detail: said });
   }
   /** A ready-to-use Bluesky OAuth session (DPoP key + tokens), refreshed and persisted when the access token is near expiry. */
   private async oauthSession(acct: Row): Promise<OauthSession> {

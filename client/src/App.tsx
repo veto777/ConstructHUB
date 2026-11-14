@@ -304,6 +304,7 @@ function DashboardRouter() {
       <Route path="/social-media/calendar" component={SocialMediaPage} />
       <Route path="/social-media/compose" component={SocialMediaPage} />
       <Route path="/social-media/posts" component={SocialMediaPage} />
+      <Route path="/social-media/logs" component={SocialMediaPage} />
       <Route path="/social-media/analytics" component={SocialMediaPage} />
       <Route path="/social-media/inbox" component={SocialMediaPage} />
       <Route path="/social-media/accounts" component={SocialMediaPage} />
