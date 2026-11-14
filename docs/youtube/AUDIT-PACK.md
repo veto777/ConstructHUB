@@ -94,6 +94,14 @@ and never uploaded a customer video**. No analytics screen is written.
 
 ## 4. API methods and scopes
 
+> 2026-11-14: customers' channels can also be connected per business and posted to from the Social
+> Media composer (`server/social/native-youtube.ts`, off until `SOCIAL_YOUTUBE=on`). It uses the same
+> OAuth client and the two use-case-B scopes below, a second redirect URI
+> (`/api/social/native/youtube/callback`), `videos.insert`, `videos.list` (status, statistics) and
+> `channels.list` (statistics) — and, only if the owner sets `SOCIAL_YOUTUBE_MANAGE=on`,
+> `youtube.force-ssl` for `videos.delete` and comments. Details: `docs/social-apps/youtube.md`.
+> Add it to this pack's use cases and recording before it is opened to customers.
+
 Scopes requested in one consent (`requestedScopes()` in `server/youtube/client.ts`):
 
 | Scope | Why |
