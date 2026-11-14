@@ -3,7 +3,6 @@ import { isSocialHost, socialBaseUrl } from "../site-context";
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { pool } from "../db";
-import { takeBudget, takeAccountBudget } from "../growth-limits";
 import { notifyUser, logActivity } from "../account-events";
 import {
   autoSchema,
@@ -36,6 +35,9 @@ import { workerInterval } from "../workers";
 import { oauthBaseUrl } from "../site-context";
 import { postLog, snippet, socialLog, pruneSocialLog } from "./log";
 import { runMetricsJob } from "./metrics";
+import { autoPostPrompt, usableVoice } from "./writer-prompt";
+import { takeSocialAiBudget } from "./ai-budget";
+import { deliverDueWebhooks, installWebhookEmitter } from "./webhooks";
 export async function disconnect(userId: number, req: any, businessId: number | null = null) {
   // An Outstand connection also lets go of the accounts at Outstand (best effort; ours are deleted either way).
   const { rows: [conn] } = await pool.query("SELECT key_enc FROM social_connections WHERE user_id=$1 AND business_id IS NOT DISTINCT FROM $2", [userId, businessId]);
@@ -543,6 +545,11 @@ export async function generatePostText(context: unknown, client?: ChatClient): P
     throw socialMisconfigured("Social Media post writing is not set up on this server yet: no AI provider is configured.");
   const { general, ...facts } = (context && typeof context === "object" ? context : { context }) as Record<string, unknown>;
   const source = JSON.stringify(facts);
+  // The brand's own description ("About this brand") when it has one; otherwise the general wording for a ConstructHUB
+  // Social account and the long-standing contractor wording for everyone else.
+  const brand = facts as { brand?: unknown; business?: { business_name?: string } };
+  const voice = usableVoice(brand.brand);
+  const prompt = voice ? autoPostPrompt(brand.business?.business_name, voice) : postSystemPrompt(general === true);
   try {
     const { text } = await aiComplete(client ?? aiClient({ timeoutFallbackMs: 25000 }), {
       model: aiModel(process.env.SOCIAL_AI_MODEL),
@@ -550,8 +557,7 @@ export async function generatePostText(context: unknown, client?: ChatClient): P
       messages: [
         {
           role: "system",
-          content:
-            `${postSystemPrompt(general === true)}\n${NO_TOOLS_RULE}`,
+          content: `${prompt}\n${NO_TOOLS_RULE}`,
         },
         { role: "user", content: source },
       ],
@@ -669,12 +675,10 @@ export async function generateDue(
       throw new SocialError((e as Error).message);
     }
   }
-  if (businessId !== null && !(await takeBudget(`social-ai-business:${userId}:${businessId}`,s.aiDailyBudget,1,86400000)))
-    throw new SocialError("Daily business AI budget reached",429);
-  const configuredOwnerBudget=Number(process.env.SOCIAL_AI_OWNER_DAILY_BUDGET??20);
-  const ownerBudget=Number.isInteger(configuredOwnerBudget)&&configuredOwnerBudget>=0&&configuredOwnerBudget<=100000?configuredOwnerBudget:20;
-  if (!(await (businessId===null ? takeBudget(`social-ai:${userId}`, s.aiDailyBudget, 1, 86400000) : takeAccountBudget(userId, `social-ai:${userId}`, ownerBudget, 1, 86400000))))
-    throw new SocialError("Daily social AI budget reached", 429);
+  // Both daily budgets (./ai-budget.ts), shared with the composer's writing help.
+  const budget = await takeSocialAiBudget(userId, businessId, s.aiDailyBudget);
+  if (budget !== "ok") throw new SocialError(budget === "business" ? "Daily business AI budget reached" : "Daily social AI budget reached", 429);
+  const voice = usableVoice(row.brand_voice);
   // An account on a ConstructHUB Social plan alone can be any business; every other account keeps the contractor
   // prompt and the business facts it always sent.
   const ent = await getEntitlements(userId);
@@ -687,6 +691,7 @@ export async function generateDue(
     source: source.text,
     instructions: s.instructions,
     examples: s.examples,
+    ...(voice ? { brand: voice } : {}),
   });
   const input = postSchema.parse({
     requestId: randomUUID(),
@@ -914,6 +919,7 @@ export async function runSocialWorker(
 }
 export function startSocialWorker() {
   if (process.env.SOCIAL_WORKER_DISABLED === "true") return;
+  installWebhookEmitter();
   return workerInterval(
     "Social worker",
     () => {
@@ -921,6 +927,8 @@ export function startSocialWorker() {
       void pruneSocialLog();
       // Analytics and the Inbox read stored numbers: a few published posts are refreshed, at most every 5 minutes (./metrics.ts).
       void runMetricsJob();
+      // Outbound webhooks (./webhooks.ts): started, never awaited — it catches everything and cannot hold up or fail the tick.
+      void deliverDueWebhooks();
       return runSocialWorker().catch((e) => {
         console.error("Social worker tick failed");
         void recordFailure("job", "Social worker tick", e);

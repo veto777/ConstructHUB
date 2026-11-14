@@ -491,6 +491,98 @@ export default function DevelopersPage() {
           )}
         </section>
 
+        {/* Social posts end to end, and the webhooks that report back (server/public-api/resources/social-*.ts, server/social/webhooks.ts). */}
+        <Card id="social-posts-guide" className={`${CARD} scroll-mt-24`} data-testid="card-developers-social">
+          <CardHeader>
+            <CardTitle className={CARD_TITLE}>Posting to social media</CardTitle>
+            <CardDescription>Find the business, find its accounts, send the post. The text and media are published exactly as you send them.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            <ol className="list-decimal space-y-2 pl-5" data-testid="list-developers-social">
+              <li><code>GET /locations</code> lists your businesses (brands). Use a business’s <code>id</code> as <code>businessId</code>.</li>
+              <li><code>GET /social-accounts?locationId=…</code> lists the accounts connected for that business. Each account’s <code>mappedDestinations</code> are ready to send as <code>destinations</code>. An account is connected and mapped in the app, under Social Media → Accounts.</li>
+              <li><code>POST /social-posts</code> creates the post. Leave out <code>scheduledTime</code> to publish on the next run, or set it to a future time (ISO 8601 with an offset) to schedule. Send <code>"draft": true</code> to save a draft that waits for approval in the app.</li>
+              <li>Media goes in by address: <code>mediaUrls</code> takes up to 10 public HTTPS links to images or video. Instagram, TikTok, YouTube and Pinterest need at least one.</li>
+              <li><code>tweaks</code> sets a different text for one network, keyed by its name, when the main text is too long for it.</li>
+              <li><code>GET /social-posts/{"{id}"}</code> shows what became of a post: its <code>state</code>, <code>publicUrl</code> or <code>error</code>. Or let a webhook tell you.</li>
+            </ol>
+            <pre className="rounded-xl bg-mkt-navy text-mkt-navy-ink p-4 text-xs overflow-x-auto" data-testid="text-developers-social-curl">
+{`curl -X POST ${base}/social-posts \\
+  -H "Authorization: Bearer chub_abc123_YOUR_SECRET" -H "Content-Type: application/json" \\
+  -d '{
+    "businessId": 12,
+    "requestId": "6f1c1f0e-2c40-4d7a-9a55-0f3f5a1f0c11",
+    "text": "We are open this Saturday from 9 to 2.",
+    "destinations": [{ "accountId": "acc_123", "platform": "facebook", "pageId": "1029384756" }],
+    "mediaUrls": ["https://yoursite.com/photos/saturday.jpg"],
+    "scheduledTime": "2026-12-05T09:00:00-05:00"
+  }'`}
+            </pre>
+            <p className="text-xs text-muted-foreground">Send the same <code>requestId</code> again and you get the same posts back, never a second copy.</p>
+          </CardContent>
+        </Card>
+
+        <Card id="webhooks" className={`${CARD} scroll-mt-24`} data-testid="card-developers-webhooks">
+          <CardHeader>
+            <CardTitle className={CARD_TITLE}>Webhooks</CardTitle>
+            <CardDescription>
+              We call your server when something happens to a social post, so you don’t have to keep asking. Add up to 5 HTTPS addresses under{" "}
+              <Link href="/settings/api?api=webhooks" className="underline underline-offset-4" data-testid="link-developers-webhooks">Settings → API keys → Webhooks</Link>. Included with API access.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4 text-sm">
+            <dl className="grid grid-cols-1 sm:grid-cols-[13rem_1fr] gap-x-4 gap-y-2" data-testid="list-developers-webhook-events">
+              <dt><code>post.published</code></dt><dd>A post went out. <code>data.post.publicUrl</code> is its link when the network gives one.</dd>
+              <dt><code>post.failed</code></dt><dd>A network refused a post. <code>data.post.error</code> says why.</dd>
+              <dt><code>post.scheduled</code></dt><dd>A post was scheduled for a later time (<code>data.post.scheduledAt</code>).</dd>
+              <dt><code>account.needs_reconnect</code></dt><dd>A connected account stopped working and has to be signed in again (<code>data.account</code>).</dd>
+            </dl>
+            <pre className="rounded-xl bg-mkt-navy text-mkt-navy-ink p-4 text-xs overflow-x-auto" data-testid="text-developers-webhook-body">
+{`POST https://yourserver.com/hooks/constructhub
+Content-Type: application/json
+ConstructHUB-Event: post.published
+ConstructHUB-Delivery: 0b1f6f0e-9c1d-4b7e-8a57-2f4f1d1c7a11
+ConstructHUB-Signature: t=1794000000,v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+
+{
+  "id": "3c5a1b9e-7c2f-4c5e-9a10-6f2f7b1d2e33",
+  "event": "post.published",
+  "created": "2026-12-05T14:00:07.000Z",
+  "data": { "post": {
+    "id": "…", "businessId": 12, "businessName": "…", "platform": "facebook", "accountId": "acc_123",
+    "text": "We are open this Saturday from 9 to 2.", "mediaUrls": [], "state": "published",
+    "scheduledAt": "2026-12-05T14:00:00.000Z", "publicUrl": "https://…", "error": null
+  } }
+}`}
+            </pre>
+            <div className="space-y-2">
+              <p className="font-medium">Check that a call is ours</p>
+              <p>
+                Each endpoint has its own signing secret, shown once when you add it. Take <code>t</code> and <code>v1</code> from the <code>ConstructHUB-Signature</code> header, compute an HMAC-SHA256 of{" "}
+                <code>t + "." + the raw request body</code> with your secret, and compare it with <code>v1</code>. Refuse a call whose <code>t</code> is more than five minutes old.
+              </p>
+              <pre className="rounded-xl bg-mkt-navy text-mkt-navy-ink p-4 text-xs overflow-x-auto" data-testid="text-developers-webhook-verify">
+{`import { createHmac, timingSafeEqual } from "node:crypto";
+
+// rawBody: the request body exactly as received, before any JSON parsing
+function isFromConstructHub(rawBody, header, secret) {
+  const m = /^t=(\\d+),v1=([0-9a-f]{64})$/.exec(header ?? "");
+  if (!m || Math.abs(Date.now() / 1000 - Number(m[1])) > 300) return false;
+  const expected = createHmac("sha256", secret).update(m[1] + "." + rawBody).digest("hex");
+  return timingSafeEqual(Buffer.from(expected), Buffer.from(m[2]));
+}`}
+              </pre>
+            </div>
+            <ul className="list-disc space-y-1.5 pl-5" data-testid="list-developers-webhook-rules">
+              <li>Answer with any 2xx status within 10 seconds. Do slow work after you answer.</li>
+              <li>Anything else is tried again after 1 minute, 5 minutes, 30 minutes, 2 hours and 12 hours. The <code>ConstructHUB-Delivery</code> id stays the same on every try, and <code>id</code> in the body is the same for every endpoint, so you can ignore one you have already handled.</li>
+              <li>After 10 failed calls in a row an endpoint is switched off. Its status and the reason are shown in Settings; switch it back on there.</li>
+              <li>The address must be public HTTPS on port 443. Redirects are not followed, and addresses on private networks are refused.</li>
+              <li>“Send test event” in Settings sends a sample call (<code>"event": "test"</code>) so you can try your check. A payload never carries a password or an access token.</li>
+            </ul>
+          </CardContent>
+        </Card>
+
         <Card className={CARD} data-testid="card-developers-crm">
           <CardHeader>
             <CardTitle className={CARD_TITLE}>CRM API</CardTitle>

@@ -28,11 +28,15 @@ export type SocialLogEntry = {
 };
 
 /** Tests swap the query function (no database needed to prove the writer swallows a failure). */
-export const logDeps = { query: (text: string, params: unknown[]): Promise<{ rows: any[]; rowCount?: number | null }> => pool.query(text, params) };
+export const logDeps: {
+  query: (text: string, params: unknown[]) => Promise<{ rows: any[]; rowCount?: number | null }>;
+  /** Told about every line that was really written (not one skipped as a repeat): ./webhooks.ts turns some into events. Must not throw. */
+  onWritten?: (e: SocialLogEntry) => void;
+} = { query: (text, params) => pool.query(text, params) };
 
 export async function socialLog(e: SocialLogEntry): Promise<void> {
   try {
-    await logDeps.query(
+    const written = await logDeps.query(
       `INSERT INTO social_log(user_id,business_id,post_id,account,platform,action,status,detail)
        SELECT $1,$2,$3::uuid,COALESCE($4::text,(SELECT jsonb_path_query_first(c.accounts,'$[*] ? (@.id == $id)',jsonb_build_object('id',$9::text))->>'name'
          FROM social_connections c WHERE $9::text IS NOT NULL AND c.user_id=$1 AND (c.business_id=$2 OR c.business_id IS NULL) ORDER BY c.business_id NULLS LAST LIMIT 1)),$5,$6,$7,$8
@@ -41,6 +45,7 @@ export async function socialLog(e: SocialLogEntry): Promise<void> {
       [e.userId, e.businessId, e.postId ?? null, e.account?.slice(0, 200) ?? null, e.platform ?? null, e.action.slice(0, 60), e.status,
         e.detail ? String(e.detail).slice(0, 500) : null, e.accountId ?? null, e.dedupeMinutes ?? null],
     );
+    if (written?.rowCount) logDeps.onWritten?.(e);
   } catch (err) {
     console.warn("[social] log not written:", (err as Error)?.message);
   }

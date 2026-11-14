@@ -1,5 +1,6 @@
 import { ensureNativeSchema } from "./native";
 import { ensureSocialOAuthStateSchema } from "./oauth-state";
+import { ensureSocialExtrasSchema } from "./extras-schema";
 import { pool } from "../db";
 export async function ensureSocialSchema() {
   await pool.query(`
@@ -85,4 +86,5 @@ export async function ensureSocialSchema() {
   `);
   await ensureNativeSchema();
   await ensureSocialOAuthStateSchema();
+  await ensureSocialExtrasSchema();
 }

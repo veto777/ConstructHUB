@@ -45,6 +45,7 @@ import { accountStats, postStats, comments as postComments, addComment, replyCom
 import { putToR2Key } from "../r2";
 import { registerDeletionRoutes } from "./deletion";
 import { registerTikTokWebhook } from "./tiktok-webhook";
+import { registerSocialExtras } from "./extra-routes";
 import express from "express";
 import { claimOAuthState, handOffOAuthState, requestWithPending, type OAuthStateKind } from "./oauth-state";
 import { accountCapMessage, assertAccountRoom, connectedAccountCount, trimOverCap } from "./account-cap";
@@ -578,4 +579,6 @@ export function registerSocialRoutes(
     if (!r.rowCount) throw new SocialError("Source not found", 404);
     res.json({ ok: true });
   });
+  // Writing help, "Import posts" and outbound webhooks (./extra-routes.ts).
+  registerSocialExtras(route);
 }

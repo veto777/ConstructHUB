@@ -28,7 +28,9 @@ export const LOG_ACTIONS: Record<string, string> = {
   "account.connected": "Account connected", "account.disconnected": "Account disconnected", "account.needs_reconnect": "Needs reconnecting",
   "account.token_refresh_failed": "Sign-in refresh failed",
   "comment.added": "Comment added", "comment.replied": "Comment replied", "comment.hidden": "Comment hidden", "comment.unhidden": "Comment shown again",
-  "comment.deleted": "Comment deleted", "ai.draft_generated": "AI draft written",
+  "comment.deleted": "Comment deleted", "ai.draft_generated": "Draft written for you",
+  "import.finished": "Posts imported", "webhook.created": "Webhook added", "webhook.deleted": "Webhook deleted", "webhook.secret_rotated": "Webhook secret rotated",
+  "webhook.disabled": "Webhook switched off",
 };
 const STATUS: Record<string, { label: string; cls: string }> = {
   ok: { label: "Success", cls: "g-open" }, error: { label: "Error", cls: "g-closed" }, info: { label: "Info", cls: "" },
@@ -126,6 +128,10 @@ export function SocialLogs({ businessId, all }: { businessId: number | null; all
         {last?.next && (
           <GooglePill label={logs.isFetchingNextPage ? "Loading…" : "Load more"} disabled={logs.isFetchingNextPage} onClick={() => void logs.fetchNextPage()} testId="button-logs-more" />
         )}
+        {/* For developers: the same events, sent to their own server (Settings → API → Webhooks). */}
+        <p className="text-sm text-muted-foreground" data-testid="text-logs-webhooks">
+          Want your own system told when a post is published or fails? <a className="g-link" href="/settings/api?api=webhooks" data-testid="link-logs-webhooks">Set up webhooks</a>
+        </p>
       </div>
     </section>
   );
