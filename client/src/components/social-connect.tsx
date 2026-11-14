@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { useUrlParam } from "@/hooks/use-url-param";
 import { NetworkIcon } from "@/components/social-week";
+import { isSocialSite } from "@/lib/site";
 
 const LABEL: Record<string, string> = { facebook: "Facebook", instagram: "Instagram", instagram_direct: "Instagram (no Facebook Page)", linkedin: "LinkedIn", tiktok: "TikTok", youtube: "YouTube", pinterest: "Pinterest", threads: "Threads", x: "X", twitter: "X", bluesky: "Bluesky", reddit: "Reddit", mastodon: "Mastodon", tumblr: "Tumblr" };
 const NOTE: Record<string, string> = {
@@ -148,7 +149,7 @@ export function SocialConnect({ businessId, networks, accounts, connected, via =
     <section data-testid="social-connect">
       <GoogleSectionHeader
         title="Connected accounts"
-        description="Connect this business's social accounts once. ConstructHUB posts for you — there's nothing to buy or set up elsewhere."
+        description={`Connect this ${isSocialSite() ? "brand" : "business"}'s social accounts once. ConstructHUB posts for you — there's nothing to buy or set up elsewhere.`}
         actions={<span className={accounts.length ? "g-open text-sm" : "g-text-2 text-sm"}>{accounts.length ? `${accounts.length} connected` : "Not connected"}</span>}
       />
       {token && (

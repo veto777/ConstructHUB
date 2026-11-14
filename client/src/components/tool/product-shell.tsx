@@ -64,8 +64,8 @@ export function ProductToolLayout({ config: fullConfig, actions, banner, footer,
   if (isSocialSite()) {
     return (
       <InToolShell.Provider value>
-      <ToolShell config={config} testId={`${config.key}-tool-shell`}
-        brand={<Link href="/social-media" aria-label={`${SOCIAL_PRODUCT_NAME} home`} title={`${SOCIAL_PRODUCT_NAME} home`} data-testid="link-tool-home" className="inline-flex items-center gap-1.5"><CHLogo height={26} /><span className="text-[15px] font-bold tracking-tight" data-testid="text-social-wordmark">Social</span></Link>}
+      <ToolShell config={{ ...config, label: "Social" }} testId={`${config.key}-tool-shell`}
+        brand={<Link href="/social-media" aria-label={`${SOCIAL_PRODUCT_NAME} home`} title={`${SOCIAL_PRODUCT_NAME} home`} data-testid="link-tool-home"><CHLogo height={26} /></Link>}
         actions={actions} banner={banner} footer={footer} badges={{ inbox: inboxUnread.data?.unread || undefined }}>
         {children}
       </ToolShell>
