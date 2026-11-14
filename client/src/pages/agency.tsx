@@ -12,16 +12,21 @@ import { Textarea } from '@/components/ui/textarea';
 import { useUrlParam } from '@/hooks/use-url-param';
 import { useLocation } from 'wouter';
 import { useToolSlot } from '@/components/tool/shell';
+import { isSocialSite } from '@/lib/site';
 import { agencyHref } from '@/components/google-business-tool/nav';
 import { PlanRequired } from '@/components/plan-required';
 import { Copy, ExternalLink, Mail, MapPin, Pencil, Plus, RefreshCw, Send, UserMinus, Users } from 'lucide-react';
 const knownTabs=['locations','clients','team','onboarding','jobs','settings'];
+/** The tabs ConstructHUB Social's /agency has: its Agency plan is clients' brands and the team — the Google workspace tabs (locations, onboarding, jobs, settings) exist only on the main site. */
+const socialTabs=['clients','team'];
 const emailPattern=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** The queued actions as Locations → "Apply to selected locations" names them (agency-workspace.tsx). */
 const ACTION_LABELS:Record<string,string>={sync:'Sync now',link:'Link & sync',unlink:'Unlink',assign:'Assign client',guard:'Set Watch mode','ai-replies':'AI reply settings',content:'Post/photo batch',scan:'Site Scan'};
 /** What each onboarding status means (server/agency/onboarding.ts), in the client's words. */
 const ONBOARDING_STATUS:Record<string,{label:string;tone:'good'|'bad'|'neutral'}>={queued:{label:'Email queued',tone:'neutral'},sent:{label:'Waiting on client',tone:'neutral'},opened:{label:'Client opened the steps',tone:'neutral'},'invitation received':{label:'Invitation found',tone:'good'},accepted:{label:'Accepted — linking',tone:'good'},linked:{label:'Linked',tone:'good'},expired:{label:'Expired',tone:'bad'}};
 const ROLE_WORDS:Record<string,string>={owner:'Owner: everything, including members and settings.',admin:'Admin: adds clients (with all-client access), sees the Team list, edits clients and locations, queues work.',manager:'Manager: edits the clients and locations they have access to and queues work for them.',viewer:'Viewer: looks, changes nothing.'};
+/** The roles on the social host: members work on clients' brands; there is no Google work to queue there. */
+const ROLE_WORDS_SOCIAL:Record<string,string>={owner:ROLE_WORDS.owner,admin:'Admin: adds clients (with all-client access), sees the Team list and edits clients and brands.',manager:'Manager: edits the clients and brands they have access to.',viewer:ROLE_WORDS.viewer};
 const n=(v:number|null|undefined)=>v==null?'—':v.toLocaleString();
 /** Obviously made-up rows, shown only while the real list is empty (sample-preview.tsx rules). Never sent anywhere. */
 const SAMPLE_CLIENTS=[{id:-1,name:SAMPLE_BUSINESS.name,contact_email:SAMPLE_BUSINESS.email,folder:'North',tags:['roofing','sample'],notes:'Example client record.',location_count:3,open_onboarding:1},{id:-2,name:'Sample Plumbing LLC',contact_email:null,folder:null,tags:[],notes:'',location_count:0,open_onboarding:0}];
@@ -33,13 +38,17 @@ function Chip({tone='neutral',children}:{tone?:'good'|'bad'|'neutral';children:R
 function HowItWorks({steps,testId}:{steps:string[];testId?:string}){return <div className="g-callout" data-testid={testId}><h2>How this works</h2><ol className="mt-1 list-decimal space-y-1 pl-5">{steps.slice(0,3).map(s=><li key={s}>{s}</li>)}</ol></div>;}
 export default function AgencyPage(){
   // Each tab is its own address (/agency/clients …) so the Google Business menu can link to it; an old ?tab= link moves there.
+  // The social host answers only /agency (shared/social-site.ts SOCIAL_APP_PATHS), so there the tab rides in ?tab=.
   const [path,navigate]=useLocation();
   const [oldTab]=useUrlParam('tab');
   const [urlClient]=useUrlParam('clientId');
+  const social=isSocialSite();
+  const defaultTab=social?'clients':'locations';
+  const tabHref=(t:string)=>social?(t===defaultTab?'/agency':`/agency?tab=${t}`):agencyHref(t);
   const seg=path.split('/')[2]||null;
   const tabParam=seg??oldTab;
-  const setTabParam=(t:string|null)=>navigate(agencyHref(t??'locations'));
-  useEffect(()=>{if(oldTab&&!seg&&knownTabs.includes(oldTab)){const rest=new URLSearchParams(window.location.search);rest.delete('tab');const q=rest.toString();navigate(`${agencyHref(oldTab)}${q?`${agencyHref(oldTab).includes('?')?'&':'?'}${q}`:''}`,{replace:true});}},[oldTab]);// eslint-disable-line react-hooks/exhaustive-deps
+  const setTabParam=(t:string|null)=>navigate(tabHref(t??defaultTab));
+  useEffect(()=>{if(!social&&oldTab&&!seg&&knownTabs.includes(oldTab)){const rest=new URLSearchParams(window.location.search);rest.delete('tab');const q=rest.toString();navigate(`${agencyHref(oldTab)}${q?`${agencyHref(oldTab).includes('?')?'&':'?'}${q}`:''}`,{replace:true});}},[oldTab]);// eslint-disable-line react-hooks/exhaustive-deps
   const inShell=!!useToolSlot();
   const [message,setMessage]=useState(''),[failed,setFailed]=useState(false),[busy,setBusy]=useState(false),[offset,setOffset]=useState(0),[search,setSearch]=useState('');
   const [name,setName]=useState(''),[email,setEmail]=useState(''),[notes,setNotes]=useState(''),[tags,setTags]=useState(''),[folder,setFolder]=useState(''),[editId,setEditId]=useState<number|null>(null);
@@ -53,9 +62,10 @@ export default function AgencyPage(){
   const admin=me&&['owner','admin'].includes(me.role),write=me&&me.role!=='viewer',owner=me?.role==='owner';
   // Adding a client is for the owner or an admin with all-client access (POST /api/agency/clients): the form is only shown to them.
   const canAddClients=!!admin&&!!me?.allClients;
-  const tabs= !entitled&&teamEntitled ? (admin?['team']:['locations']) : ['locations','clients',...(admin?['team']:[]),'onboarding','jobs',...(owner?['settings']:[])];
-  // ?tab= keeps the open tab across reloads and shared links; one this role can't open falls back to Locations.
-  const tab=tabParam&&(me?tabs:knownTabs).includes(tabParam)?tabParam:(!entitled&&teamEntitled&&admin?'team':'locations');
+  const tabs= social ? (entitled?socialTabs.filter(t=>t!=='team'||admin):['team'])
+    : !entitled&&teamEntitled ? (admin?['team']:['locations']) : ['locations','clients',...(admin?['team']:[]),'onboarding','jobs',...(owner?['settings']:[])];
+  // ?tab= keeps the open tab across reloads and shared links; one this role can't open falls back to the first tab.
+  const tab=tabParam&&(me?tabs:social?socialTabs:knownTabs).includes(tabParam)?tabParam:(social?(entitled?'clients':'team'):!entitled&&teamEntitled&&admin?'team':'locations');
   // The "i" follows the open tab: the Agency entry on Locations, its section entry ("agency.clients" …) on every other tab.
   // The tabs share one route, so the header cannot pick the section by path on its own.
   const helpKey=tab==='locations'?'agency':`agency.${tab}`;
@@ -80,7 +90,7 @@ export default function AgencyPage(){
     if(!name.trim())return say('Enter the client name.',true);
     if(email.trim()&&!emailPattern.test(email.trim()))return say('Enter a valid contact email, or leave it blank.',true);
     const editing=!!editId;
-    run('/clients'+(editId?'/'+editId:''),{name:name.trim(),contactEmail:email.trim()||null,notes,tags:tags.split(',').map(t=>t.trim()).filter(Boolean),folder:folder.trim()||null},editId?'PUT':'POST',editing?`${name.trim()} updated.`:`${name.trim()} added. Assign its locations on Locations, or email it the Google manager steps under Onboarding.`).then(ok=>{if(ok)resetClientForm();});
+    run('/clients'+(editId?'/'+editId:''),{name:name.trim(),contactEmail:email.trim()||null,notes,tags:tags.split(',').map(t=>t.trim()).filter(Boolean),folder:folder.trim()||null},editId?'PUT':'POST',editing?`${name.trim()} updated.`:`${name.trim()} added. ${social?'Choose who works on it under Team.':'Assign its locations on Locations, or email it the Google manager steps under Onboarding.'}`).then(ok=>{if(ok)resetClientForm();});
   }
   function saveMember(){
     if(!emailPattern.test(email.trim()))return say('Enter the email address of a registered ConstructHUB user.',true);
@@ -107,16 +117,18 @@ export default function AgencyPage(){
   </AppPage></GoogleSurface>;
   // The Google Business group: Google's blue like its siblings (owner, 2026-10-07).
   const VIEW:Record<string,[string,string]>={clients:['Clients','Each business you look after, with its contact, folder, tags, notes and how many locations are assigned to it.'],team:['Team','The people who work in this workspace, what each may do, and which clients they can see.'],onboarding:['Onboarding','Email a client the steps to add your agency as a manager on their Google Business Profile, and watch each request until the listing is linked.'],jobs:['Jobs','Every queued Google action from Locations — one row per location — with its result or the reason it failed.'],settings:['Agency settings','Your agency name, the Google account the agency works through, and whether every location invitation is accepted.']};
-  const head:[string,string]=inShell&&VIEW[tab]?VIEW[tab]:['Agency workspace',entitled?"Manage clients, locations and the people who look after them.":"Manage the people on your platform team."];
+  // On the social host a client groups brands, not Google locations.
+  if(social)VIEW.clients=['Clients','Each client you look after, with its contact, folder, tags, notes and how many brands are assigned to it.'];
+  const head:[string,string]=inShell&&VIEW[tab]?VIEW[tab]:social?['Team and clients',"Manage your clients' brands and the people who work on them."]:['Agency workspace',entitled?"Manage clients, locations and the people who look after them.":"Manage the people on your platform team."];
   const loaded=!!list,empty=loaded&&!list.items?.length,noData=showSample({isError:!!listError&&!list,total:loaded?(list.items?.length??0):undefined,filtered:!!search,page:offset});
   const folders=[...new Set<string>((clients?.items??[]).map((c:any)=>c.folder).filter(Boolean))];
   const copyLink=(link:string)=>Promise.resolve().then(()=>navigator.clipboard.writeText(link)).then(()=>say('Link copied.'),()=>say('Select the link and copy it manually.',true));
   const clientRow=(c:any,sample=false)=><GoogleListRow key={c.id} size="md" title={c.name} testId={sample?undefined:`agency-client-${c.id}`}
     meta={[c.contact_email||'No contact email yet',c.folder?`Folder: ${c.folder}`:null,c.tags?.length?c.tags.join(', '):null]}
-    line={<>{n(c.location_count)} location{c.location_count===1?'':'s'} assigned · {n(c.open_onboarding)} onboarding request{c.open_onboarding===1?'':'s'} open{c.notes?<> · {c.notes}</>:null}</>}
+    line={<>{n(c.location_count)} {social?'brand':'location'}{c.location_count===1?'':'s'} assigned{!social&&<> · {n(c.open_onboarding)} onboarding request{c.open_onboarding===1?'':'s'} open</>}{c.notes?<> · {c.notes}</>:null}</>}
     actions={<>
-      <GooglePill size="sm" icon={MapPin} label="Locations" href={sample?undefined:`/agency?clientId=${c.id}`}/>
-      {write&&<GooglePill size="sm" icon={Mail} label="Email Google steps" href={sample?undefined:`/agency/onboarding?clientId=${c.id}`}/>}
+      <GooglePill size="sm" icon={MapPin} label={social?'Brands':'Locations'} href={sample?undefined:social?'/brands':`/agency?clientId=${c.id}`}/>
+      {write&&!social&&<GooglePill size="sm" icon={Mail} label="Email Google steps" href={sample?undefined:`/agency/onboarding?clientId=${c.id}`}/>}
       {write&&<GooglePill size="sm" icon={Pencil} label="Edit" onClick={sample?undefined:()=>{setEditId(c.id);setName(c.name);setEmail(c.contact_email||'');setNotes(c.notes);setTags(c.tags.join(', '));setFolder(c.folder||'');nameRef.current?.focus();}}/>}
     </>}/>;
   const memberRow=(m:any,sample=false)=><GoogleListRow key={m.member_id} size="md" title={m.display_name||m.email} testId={sample?undefined:`agency-member-${m.member_id}`}
@@ -142,9 +154,10 @@ export default function AgencyPage(){
     meta={[ACTION_LABELS[j.action]??j.action,j.client_name||'Unassigned',`Queued ${relativeTime(j.created_at)}`,j.finished_at?`Finished ${relativeTime(j.finished_at)}`:j.status==='queued'&&j.attempts>0?`Retry ${j.attempts} pending`:null]}
     line={j.error?<span role="alert" className={j.status==='failed'?'g-closed':undefined}>{j.error}</span>:undefined}
     actions={sample?undefined:<GooglePill size="sm" icon={MapPin} label="Open location" href={`/locations?location=${j.location_id}`}/>}/>;
-  return <GoogleSurface page><AppPage className="max-sm:[&_.g-pill]:!min-h-11 max-sm:[&_button.g-chip]:!min-h-11"><PageHeader title={head[0]} description={head[1]} helpKey={helpKey} actions={tab==='locations'?<Button asChild><a href="/locations?import=gbp">Add location</a></Button>:undefined}/>
+  return <GoogleSurface page><AppPage className="max-sm:[&_.g-pill]:!min-h-11 max-sm:[&_button.g-chip]:!min-h-11"><PageHeader title={head[0]} description={head[1]} helpKey={social?null:helpKey} actions={tab==='locations'?<Button asChild><a href="/locations?import=gbp">Add location</a></Button>:undefined}/>
     {switcher}
-    {!inShell&&<Tabs value={tab} onValueChange={t=>{setTabParam(t==='locations'?null:t);setOffset(0);say('');}}><AppTabsList>{tabs.map(t=><TabsTrigger key={t} value={t}>{t[0].toUpperCase()+t.slice(1)}</TabsTrigger>)}</AppTabsList></Tabs>}
+    {/* The shell hides this bar on the main site (its own menu has the tabs); the social host's menu has no Agency entry, so the bar stays. */}
+    {(!inShell||social)&&<Tabs value={tab} onValueChange={t=>{setTabParam(t===defaultTab?null:t);setOffset(0);say('');}}><AppTabsList>{tabs.map(t=><TabsTrigger key={t} value={t}>{t[0].toUpperCase()+t.slice(1)}</TabsTrigger>)}</AppTabsList></Tabs>}
     {message&&<p ref={messageRef} role={failed?'alert':'status'} className={failed?'text-destructive':undefined} data-testid="agency-message">{message}</p>}
     {/* A list that could not load says so (never an empty page that looks like “nothing here”). */}
     {listError&&tab!=='locations'&&tab!=='settings'&&<p role="alert" className="text-destructive" data-testid="agency-list-error">Couldn’t load this list: {apiErrorMessage(listError)} <button type="button" className="underline" onClick={()=>void refetch()}>Try again</button></p>}
@@ -176,12 +189,12 @@ export default function AgencyPage(){
       {tab==='clients'&&<>
         {list?.summary&&<GoogleStatGrid cols={3}>
           <GoogleStat label="Clients" value={n(list.summary.clients)} hint={me?.allClients?'In this workspace':'That you have access to'}/>
-          <GoogleStat label="Locations assigned" value={n(list.summary.locationsAssigned)} hint="Open Locations" href="/agency"/>
-          <GoogleStat label="Locations unassigned" value={n(list.summary.locationsUnassigned)} hint={list.summary.locationsUnassigned==null?'Needs all-client access':list.summary.locationsUnassigned?'Assign them on Locations':'All assigned'} href={list.summary.locationsUnassigned?'/agency':undefined} tone={list.summary.locationsUnassigned?'bad':'default'}/>
+          <GoogleStat label={social?'Brands assigned':'Locations assigned'} value={n(list.summary.locationsAssigned)} hint={social?'Open Brands':'Open Locations'} href={social?'/brands':'/agency'}/>
+          <GoogleStat label={social?'Brands unassigned':'Locations unassigned'} value={n(list.summary.locationsUnassigned)} hint={list.summary.locationsUnassigned==null?'Needs all-client access':list.summary.locationsUnassigned?(social?'See them under Brands':'Assign them on Locations'):'All assigned'} href={list.summary.locationsUnassigned?(social?'/brands':'/agency'):undefined} tone={list.summary.locationsUnassigned?'bad':'default'}/>
         </GoogleStatGrid>}
         {canAddClients?<fieldset disabled={busy} className="grid gap-3" data-testid="agency-client-form"><legend className="font-medium">{editId?'Edit client':'New client'}</legend>
           <Input ref={nameRef} aria-label="Client name" placeholder="Client name" value={name} onChange={e=>setName(e.target.value)}/>
-          <Input aria-label="Contact email" placeholder="Contact email (onboarding instructions go here)" value={email} onChange={e=>setEmail(e.target.value)}/>
+          <Input aria-label="Contact email" placeholder={social?'Contact email (optional)':'Contact email (onboarding instructions go here)'} value={email} onChange={e=>setEmail(e.target.value)}/>
           <details open={!!editId}><summary className="cursor-pointer py-2">More client details</summary><div className="space-y-3">
             <Input aria-label="Client folder" placeholder="Folder (optional — pick one you use or type a new one)" list="agency-folders" value={folder} onChange={e=>setFolder(e.target.value)}/><datalist id="agency-folders">{folders.map(f=><option key={f} value={f}/>)}</datalist>
             <Input aria-label="Client tags" placeholder="Tags, comma separated" value={tags} onChange={e=>setTags(e.target.value)}/>
@@ -205,13 +218,13 @@ export default function AgencyPage(){
         {list&&<GoogleStatGrid cols={3}>
           <GoogleStat label="Members" value={n(list.total)} hint="Besides you, the owner"/>
           <GoogleStat label="Seats in use" value={list.seats?(list.seats.limit===-1?n(list.seats.used):`${n(list.seats.used)} of ${n(list.seats.limit)}`):'—'} hint={list.seats?.limit===-1?'No seat limit on this plan':'Owner + members, on the plan'} tone={list.seats&&list.seats.limit!==-1&&list.seats.used>=list.seats.limit?'bad':'default'}/>
-          <GoogleStat label="Clients" value={entitled?n(clients?.total):'—'} hint={entitled?'To give access to':'Client workspaces need the Agency module'} href={entitled?'/agency/clients':undefined}/>
+          <GoogleStat label="Clients" value={entitled?n(clients?.total):'—'} hint={entitled?'To give access to':'Client workspaces need the Agency module'} href={entitled?(social?tabHref('clients'):'/agency/clients'):undefined}/>
         </GoogleStatGrid>}
-        <div className="g-callout" data-testid="agency-roles"><h2>Roles</h2><ul className="list-disc">{Object.values(ROLE_WORDS).map(w=><li key={w}>{w}</li>)}</ul><p className="mt-2">Members sign in with their own ConstructHUB login; they need no plan of their own. A member given specific clients sees only those clients’ locations — unassigned locations need All clients.</p></div>
+        <div className="g-callout" data-testid="agency-roles"><h2>Roles</h2><ul className="list-disc">{Object.values(social?ROLE_WORDS_SOCIAL:ROLE_WORDS).map(w=><li key={w}>{w}</li>)}</ul><p className="mt-2">Members sign in with their own ConstructHUB login; they need no plan of their own. A member given specific clients sees only those clients’ {social?'brands':'locations'} — unassigned {social?'brands':'locations'} need All clients.</p></div>
         {owner?<fieldset disabled={busy} className="space-y-3" data-testid="agency-member-form"><legend className="font-medium">Add or change a member</legend>
           <Input ref={memberRef} aria-label="Member email" placeholder="Email of a registered ConstructHUB user" value={email} onChange={e=>setEmail(e.target.value)}/>
-          <label className="flex flex-wrap items-center gap-2">Role <select className={selectClass} aria-label="Member role" value={role} onChange={e=>setRole(e.target.value)}>{['admin','manager','viewer'].map(r=><option key={r}>{r}</option>)}</select><span className="g-text-2">{ROLE_WORDS[role]}</span></label>
-          {entitled&&<div className="space-y-2"><label className="flex gap-2"><input type="checkbox" checked={allClients} onChange={e=>setAllClients(e.target.checked)}/>All clients (also the unassigned locations)</label>
+          <label className="flex flex-wrap items-center gap-2">Role <select className={selectClass} aria-label="Member role" value={role} onChange={e=>setRole(e.target.value)}>{['admin','manager','viewer'].map(r=><option key={r}>{r}</option>)}</select><span className="g-text-2">{(social?ROLE_WORDS_SOCIAL:ROLE_WORDS)[role]}</span></label>
+          {entitled&&<div className="space-y-2"><label className="flex gap-2"><input type="checkbox" checked={allClients} onChange={e=>setAllClients(e.target.checked)}/>All clients (also the unassigned {social?'brands':'locations'})</label>
             {!allClients&&<div className="space-y-2 rounded-lg border p-3"><Input aria-label="Find client" placeholder="Find client…" value={clientFind} onChange={e=>setClientFind(e.target.value)}/>
               {clients?.items?.length?<div className="grid gap-1 sm:grid-cols-2">{clients.items.map((c:any)=><label key={c.id} className="flex gap-2 items-center"><input type="checkbox" checked={clientIds.includes(c.id)} onChange={e=>setClientIds(e.target.checked?[...clientIds,c.id]:clientIds.filter(id=>id!==c.id))}/>{c.name}</label>)}</div>:<p className="g-text-2">{clientFind?'No client matches.':'No clients yet — add them under Clients, or tick All clients.'}</p>}
               {clientIds.length>0&&<p className="g-text-2">{clientIds.length} client{clientIds.length===1?'':'s'} ticked{clients?.items&&clientIds.some(id=>!clients.items.some((c:any)=>c.id===id))?' (some are outside this search)':''}.</p>}</div>}
