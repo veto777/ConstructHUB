@@ -34,6 +34,7 @@ import { getEntitlements, usersWithModule } from "../entitlements";
 import { workerInterval } from "../workers";
 import { oauthBaseUrl } from "../site-context";
 import { postLog, snippet, socialLog, pruneSocialLog } from "./log";
+import { runMetricsJob } from "./metrics";
 export async function disconnect(userId: number, req: any, businessId: number | null = null) {
   // An Outstand connection also lets go of the accounts at Outstand (best effort; ours are deleted either way).
   const { rows: [conn] } = await pool.query("SELECT key_enc FROM social_connections WHERE user_id=$1 AND business_id IS NOT DISTINCT FROM $2", [userId, businessId]);
@@ -898,6 +899,8 @@ export function startSocialWorker() {
     () => {
       // Social Media > Logs keeps 90 days: asked on every tick, done at most once an hour (./log.ts).
       void pruneSocialLog();
+      // Analytics and the Inbox read stored numbers: a few published posts are refreshed, at most every 5 minutes (./metrics.ts).
+      void runMetricsJob();
       return runSocialWorker().catch((e) => {
         console.error("Social worker tick failed");
         void recordFailure("job", "Social worker tick", e);

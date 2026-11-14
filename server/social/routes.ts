@@ -3,6 +3,7 @@ import { libraryMedia } from "./library-media";
 import { ownedBusiness, deletePostRow, duplicateSource, retryFailed } from "./service";
 import { accountsHealth, disconnectAccount } from "./accounts";
 import { listSocialLog, postLog, snippet } from "./log";
+import { registerSuiteRoutes } from "./suite-routes";
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { pool } from "../db";
@@ -454,6 +455,8 @@ export function registerSocialRoutes(
       Object.fromEntries(["status", "platform", "q", "before", "limit"].flatMap((k) => (typeof req.query?.[k] === "string" ? [[k, req.query[k]]] : []))));
     res.json(await listSocialLog(id, businessId, q));
   });
+  // The posting schedule and its queue, Analytics and the Inbox (./suite-routes.ts).
+  registerSuiteRoutes(route, publicPost);
   // Accounts: each connected account's health (./accounts.ts), and disconnecting one of them without the rest.
   route("get", "/accounts/health", async (_req, res, id, businessId) => res.json(await accountsHealth(id, businessId, make)));
   route("delete", "/accounts/:id", async (req, res, id, businessId) => res.json(await disconnectAccount(id, businessId, opaqueId.parse(req.params.id), req, make)));
