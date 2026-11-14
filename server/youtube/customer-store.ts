@@ -293,6 +293,35 @@ async function refund(userId: number, day: unknown): Promise<void> {
     `UPDATE youtube_upload_daily SET used = GREATEST(used - 1, 0) WHERE day = $1::date AND user_id = ANY($2::int[])`, [day, [userId, PROJECT]]);
 }
 
+/**
+ * Count one upload that does not go through this table's videos — a YouTube post sent from the Social Media composer
+ * (server/social/native-youtube.ts) — against the same day: the account's allowance and the project's, under the
+ * same lock as queueVideo. `day` is what refundDailyUpload takes when nothing reached YouTube.
+ */
+export async function reserveDailyUpload(userId: number): Promise<{ ok: true; day: string } | { ok: false; reason: "customer_cap" | "project_cap" }> {
+  const client = await (await pool()).connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock($1, 0)", [LOCK_KEY]);
+    const { rows: [day] } = await client.query(`SELECT ${PACIFIC_DAY}::text AS day`);
+    const { rows: used } = await client.query(`SELECT user_id, used FROM youtube_upload_daily WHERE day = $1::date AND user_id = ANY($2::int[])`, [day.day, [userId, PROJECT]]);
+    const of = (who: number) => Number(used.find((r: any) => r.user_id === who)?.used ?? 0);
+    const reason = of(userId) >= customerDailyCap() ? "customer_cap" as const : of(PROJECT) >= projectDailyCap() ? "project_cap" as const : null;
+    if (reason) { await client.query("ROLLBACK"); return { ok: false, reason }; }
+    await client.query(
+      `INSERT INTO youtube_upload_daily (day, user_id, used) VALUES ($1::date, $2, 1), ($1::date, $3, 1)
+       ON CONFLICT (day, user_id) DO UPDATE SET used = youtube_upload_daily.used + 1`, [day.day, userId, PROJECT]);
+    await client.query("COMMIT");
+    return { ok: true, day: day.day };
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+export const refundDailyUpload = (userId: number, day: string): Promise<void> => refund(userId, day);
+
 /* ── Background worker only (no request reaches these) ────────────────────── */
 
 /** Lease the oldest entitled owner's queued video. A second worker skips a leased row. */
