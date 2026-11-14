@@ -235,12 +235,12 @@ function SettingsBillingRedirect() {
   return null;
 }
 
-/** /settings/api[?api=usage] → the shell's API keys / API usage section. */
+/** /settings/api[?api=usage|webhooks] → the shell's API keys / API usage section (webhooks are under API keys). */
 function SettingsApiRedirect() {
   const [, setLocation] = useLocation();
   useEffect(() => {
     const view = new URLSearchParams(window.location.search).get("api");
-    setLocation(`/settings?tab=${view === "usage" ? "api-usage" : "api-keys"}`, { replace: true });
+    setLocation(`/settings?tab=${view === "usage" ? "api-usage" : view === "webhooks" ? "webhooks" : "api-keys"}`, { replace: true });
   }, [setLocation]);
   return null;
 }
