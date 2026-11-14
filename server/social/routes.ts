@@ -246,6 +246,9 @@ export function registerSocialRoutes(
   // "Connect Facebook / Instagram / …": the network's own sign-in, through ConstructHUB's publishing account.
   route("post", "/outstand/connect", async (req, res, id, businessId) => {
     const { network } = z.object({ network: z.enum(CONNECTABLE) }).strict().parse(req.body);
+    // The cap counts both providers (./account-cap.ts); starting a sign-in at the cap stays allowed (a reconnect
+    // adds nothing) and outstandRefresh settles it after, exactly like the native sign-in below.
+    await assertAccountRoom(id, 0);
     res.json(await outstandConnectUrl(id, businessId, network, req));
   });
   // Back from the sign-in: read the connected accounts again.

@@ -31,6 +31,8 @@ import { aiModel } from "../ai-config";
 import { AiAnswerError, aiClient, aiComplete, NO_TOOLS_RULE, type ChatClient } from "../ai-output";
 import { recordFailure } from "../ops/issues";
 import { getEntitlements, usersWithModule } from "../entitlements";
+import { UNLIMITED } from "@shared/plans";
+import { accountCapMessage, assertAccountRoom, connectedAccountCount, trimOverCap } from "./account-cap";
 import { workerInterval } from "../workers";
 import { oauthBaseUrl } from "../site-context";
 import { postLog, snippet, socialLog, pruneSocialLog } from "./log";
@@ -106,6 +108,28 @@ export async function outstandRefresh(userId: number, businessId: number | null)
     const merged = now.map((a) => ({ ...a, ...(kept.get(a.id)?.boards ? { boards: kept.get(a.id).boards } : {}) }));
     await pool.query("UPDATE social_connections SET accounts=$3,updated_at=now() WHERE user_id=$1 AND business_id IS NOT DISTINCT FROM $2", [userId, scope, JSON.stringify(merged)]);
     for (const a of merged) if (!kept.has(a.id)) await socialLog({ userId, businessId: scope, action: "account.connected", status: "ok", account: a.name, platform: a.platform, detail: "Signed in on the network; ConstructHUB can post to this account." });
+    // A sign-in lands its accounts here: the plan's cap (./account-cap.ts) counts both providers, so it is
+    // settled under this account lock, as the native callback settles it (./routes.ts overCap) — the accounts
+    // that put the plan over its number are let go again, at Outstand too (or the next refresh would bring
+    // them back), and the customer is told why.
+    const ent = await getEntitlements(userId);
+    const limit = ent.socialAccountsLimit ?? UNLIMITED;
+    if (limit !== UNLIMITED) {
+      const used = await connectedAccountCount(userId);
+      if (used > limit) {
+        const fresh = merged.filter((a) => !kept.has(a.id));
+        // Outstand's list order is all we have: the newest of this sign-in sit at its end.
+        const dropping = fresh.slice(Math.max(0, fresh.length - (used - limit)));
+        for (const a of dropping) await client.remove(a.id).catch((e) => console.warn("[social] outstand over-cap trim:", e?.message));
+        if (dropping.length) {
+          const gone = new Set(dropping.map((a) => a.id));
+          await pool.query("UPDATE social_connections SET accounts=$3,updated_at=now() WHERE user_id=$1 AND business_id IS NOT DISTINCT FROM $2", [userId, scope, JSON.stringify(merged.filter((a) => !gone.has(a.id)))]);
+        }
+        // Over the number before this sign-in already (a plan change): force-fit as ever, then refuse either way.
+        await trimOverCap(userId);
+        throw new SocialError(accountCapMessage(limit, await connectedAccountCount(userId), ent.social?.plan ?? null), 403);
+      }
+    }
     return { accounts: merged.map(({ id, platform, name }) => ({ id, platform, name })) };
   });
 }
@@ -117,8 +141,12 @@ export async function outstandPending(session: string) {
 /** Facebook / LinkedIn: connect the pages the customer ticked, then read the accounts back. */
 export async function outstandFinalize(userId: number, businessId: number | null, session: string, pageIds: string[], req: any) {
   await ownedBusiness(userId, businessId);
-  const { client } = await connection(userId, clientFactory, businessId);
+  const { client, accounts } = await connection(userId, clientFactory, businessId);
   if (!(client instanceof OutstandClient)) throw new SocialError("This business isn't connected through ConstructHUB", 409);
+  // Only genuinely new pages count against the cap: a ticked page already held is a reconnect. (A page id that
+  // is not its account id just counts as new here — outstandRefresh settles the cap after the connect either way.)
+  const held = new Set((accounts as any[]).map((a) => a.id));
+  await assertAccountRoom(userId, pageIds.length, { heldIds: pageIds.filter((p) => held.has(p)) });
   const n = await OutstandClient.finalize(session, pageIds);
   await logActivity(req, userId, "social.pages_connected", { pages: n });
   return outstandRefresh(userId, businessId);
