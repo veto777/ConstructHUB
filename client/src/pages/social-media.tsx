@@ -59,8 +59,13 @@ const POST_STATE_LABELS: Record<string, string> = {
 const postStateLabel = (state: string) => POST_STATE_LABELS[state] ?? state;
 /** One entry per network for the platform filter: "x" and the legacy "twitter" are one network (the server matches both). */
 const PLATFORM_FILTERS = Object.keys(socialLimits).filter((p) => p !== "twitter");
-/** The sample posts shown while a business has none (SamplePreview rules: obviously made up, never stored or sent). */
-const SAMPLE_POSTS = [
+/** The sample posts shown while a business has none (SamplePreview rules: obviously made up, never stored or sent).
+ *  The social host samples a neutral trade — a customer there runs any kind of business; the main site keeps the roofer. */
+const SAMPLE_POSTS = isSocialSite() ? [
+  { id: "s1", platform: "facebook", state: "Scheduled", when: "Mon 9:00 AM", text: "Sample Coffee Co. just roasted a new batch of beans — bags are on the shelf this week." },
+  { id: "s2", platform: "gbp", state: "Scheduled", when: "Wed 10:00 AM", text: "Sample Coffee Co. is open Saturdays this spring. Order ahead online." },
+  { id: "s3", platform: "instagram", state: "Published", when: "Last Fri 4:30 PM", text: "Latte art of the week at 123 Example St." },
+] as const : [
   { id: "s1", platform: "facebook", state: "Scheduled", when: "Mon 9:00 AM", text: "Sample Roofing Co. finished a full roof replacement on Example St this week — call for a free estimate." },
   { id: "s2", platform: "gbp", state: "Scheduled", when: "Wed 10:00 AM", text: "Sample Roofing Co. is open Saturdays this spring. Book your inspection online." },
   { id: "s3", platform: "instagram", state: "Published", when: "Last Fri 4:30 PM", text: "Before and after: new siding at 123 Example St." },
