@@ -30,6 +30,7 @@ import {
 import { GuidesContent } from "@/pages/guides";
 import { useUrlParam } from "@/hooks/use-url-param";
 import { SocialYoutube } from "@/components/social-youtube";
+import { YouTubePostPanel, youtubeProblem } from "@/components/social-youtube-post";
 import { SocialConnect } from "@/components/social-connect";
 import { SocialAccountStats, SocialPostInsights } from "@/components/social-insights";
 import { useLocation } from "wouter";
@@ -409,7 +410,10 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
   // TikTok's own rules (who can view, disclosure, the creator's limits) stop Post / Schedule; a draft can wait for them.
   const tiktokShown = destinations.filter((d) => d.platform === "tiktok" && accounts.some((a) => a.id === d.accountId));
   const tiktokBlocker = tiktokShown.map((d) => tiktokProblems[d.accountId] ?? "TikTok: loading your account details…").find(Boolean) ?? "";
-  const postBlocker = draftBlocker || tiktokBlocker;
+  // YouTube through ConstructHUB's own sign-in: one video, a title, and the uploader's two answers (a draft can wait for them).
+  const youtubeBlocker = data?.provider === "native" && !badMedia.length
+    ? liveDestinations.filter((d) => d.platform === "youtube").map((d) => youtubeProblem(d, urls())).find(Boolean) ?? "" : "";
+  const postBlocker = draftBlocker || tiktokBlocker || youtubeBlocker;
   // The Google posts queue holds approved posts only: a draft needs a social account to live in.
   const draftOnlyBlocker = draftBlocker || (!socialChosen ? "Google Business Profile has no drafts here — use Post now or Schedule post." : "");
   function choose(a: Account, checked: boolean) {
@@ -768,7 +772,10 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                             }
                           />
                         )}
-                        {a.platform === "youtube" && (
+                        {a.platform === "youtube" && data?.provider === "native" && (
+                          <YouTubePostPanel accountId={a.id} d={d} onChange={(patch) => patchDestination(a.id, patch)} />
+                        )}
+                        {a.platform === "youtube" && data?.provider !== "native" && (
                           <label className="block space-y-1.5">
                             <span className="text-sm font-medium">Video privacy</span>
                             <select

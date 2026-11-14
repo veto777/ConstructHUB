@@ -27,6 +27,7 @@ const NOTE: Record<string, string> = {
   reddit: "Your Reddit account · pick a subreddit and a title for each post",
   mastodon: "Your Mastodon profile, on any server",
   tumblr: "Your Tumblr blogs · pick a blog for each post",
+  youtube: "Your YouTube channel · one video per post",
 };
 const BLUESKY_APP_PASSWORDS = "https://bsky.app/settings/app-passwords";
 
@@ -195,6 +196,16 @@ export function SocialConnect({ businessId, networks, accounts, connected, via =
           );
         })}
       </div>
+      {/* YouTube's API policy wants its terms sentence at the point of connecting (the YouTube panel shows the same one). */}
+      {via === "native" && networks.includes("youtube") && (
+        <p className="mt-3 max-w-3xl text-xs text-muted-foreground" data-testid="social-connect-youtube-terms">
+          By connecting YouTube, you agree to be bound by the{" "}
+          <a className="g-link" href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms of Service</a>.
+          {" "}YouTube is a Google service; the{" "}
+          <a className="g-link" href="http://www.google.com/policies/privacy" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a>{" "}
+          applies. What ConstructHUB stores is in our <a className="g-link" href="/privacy">Privacy Policy</a> (section 4.3).
+        </p>
+      )}
       <p className="mt-3 text-xs text-muted-foreground">
         You sign in on the network's own page; ConstructHUB never sees your password (Bluesky: an app password you can revoke any time). You can remove access any time here or in that network's settings.
         Google Business Profile posts use your Google connection under Google Business.
