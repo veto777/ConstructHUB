@@ -818,6 +818,7 @@ export async function workerUser(
           );
           if (got.state === "published") await postLog(p, "post.published", "ok", got.publicUrl ?? "Published (the network gave no link).");
           else if (got.state === "failed") await postLog(p, "post.failed", "error", got.error ?? "The network reported a failed post.");
+          else if (got.state === "uncertain") await postLog(p, "post.uncertain", "error", got.error ?? "The network did not confirm the post.");
         }
       } catch (e) {
         const rate = e instanceof SocialError && e.status === 429;

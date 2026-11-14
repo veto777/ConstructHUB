@@ -623,6 +623,8 @@ export class NativeClient implements SocialClient {
     if (!s) return { state: "failed", publicUrl: null, error: "We lost track of this post; check the account before posting it again" };
     if (s.stage === "published") return { state: "published", publicUrl: s.public_url, error: s.error ?? null };
     if (s.stage === "failed") return { state: "failed", publicUrl: null, error: s.error };
+    // The network may have it but never confirmed it: terminal, and it is never sent again on its own.
+    if (s.stage === "uncertain") return { state: "uncertain", publicUrl: null, error: s.error };
     // Deleted on the network from ConstructHUB (./insights.ts): it was published; its link is gone.
     if (s.stage === "deleted") return { state: "published", publicUrl: null, error: null };
     const acct = await this.row(s.account_id).catch(() => null);
@@ -642,7 +644,38 @@ export class NativeClient implements SocialClient {
         await this.setSub(s.id, { attempts: s.attempts + 1 });
         return { state: "submitted", publicUrl: null, error: null };
       }
-      if (acct.api !== "meta" && ["ig_container", "th_container", "tt_publish", "li_video"].includes(s.stage)) {
+      // LinkedIn video: the post is created only once LinkedIn has processed the upload, and only ever once.
+      if (acct.api === "linkedin" && s.stage === "li_video") {
+        const r = await netRead("linkedin", acct.external_id, token, s.stage, s.container_id);
+        if (r.state === "failed") return this.fail(s.id, r.error ?? "The network refused the post");
+        if (r.stage !== "li_posting") {
+          if (s.attempts > 120) return this.fail(s.id, "The network took too long to process the post");
+          await this.setSub(s.id, { attempts: s.attempts + 1 });
+          return { state: "submitted", publicUrl: null, error: null };
+        }
+        // The video is AVAILABLE. Claim the posting first: only the poll that moves li_video → li_posting creates the
+        // post, so a concurrent poll — or one after a crash — can never POST /rest/posts a second time.
+        const { rows: [claim] } = await pool.query("UPDATE social_native_submissions SET stage='li_posting',updated_at=now() WHERE id=$1 AND stage='li_video' RETURNING id", [s.id]);
+        if (!claim) return { state: "submitted", publicUrl: null, error: null };
+        try {
+          const p = await netRead("linkedin", acct.external_id, token, "li_posting", s.container_id);
+          if (p.state === "failed") return this.fail(s.id, p.error ?? "LinkedIn refused the post");
+          await this.setSub(s.id, { stage: "published", external_id: p.external ?? null, public_url: p.url ?? null });
+          return { state: "published", publicUrl: p.url ?? null, error: null };
+        } catch (e) {
+          await this.markReconnect(acct.id, e);
+          // A definite refusal (LinkedIn answered 4xx) is simply a failed post. Anything else — the answer lost on the
+          // wire, a 5xx, a confirmation that never came — leaves it unknown whether the post exists: uncertain, and
+          // never sent again on its own.
+          const st = (e as SocialError)?.status;
+          if (typeof st === "number" && st < 500) return this.fail(s.id, (e as Error).message);
+          return this.uncertain(s.id, "LinkedIn did not confirm the post; it may already be published — check the account before posting it again");
+        }
+      }
+      // The claim above was taken but its outcome was never recorded (a crash, a lost answer): the post may be on LinkedIn.
+      if (acct.api === "linkedin" && s.stage === "li_posting")
+        return this.uncertain(s.id, "LinkedIn did not confirm the post; it may already be published — check the account before posting it again");
+      if (acct.api !== "meta" && ["ig_container", "th_container", "tt_publish"].includes(s.stage)) {
         const r = await netRead(acct.api as NetApi, acct.external_id, token, s.stage, s.container_id, acct.api === "tiktok" || acct.api === "bluesky" ? acct.name : null);
         if (r.state === "failed") return this.fail(s.id, r.error ?? "The network refused the post");
         if (r.state === "submitted") {
@@ -687,6 +720,11 @@ export class NativeClient implements SocialClient {
   private async fail(id: string, error: string): Promise<StatusResult> {
     await this.setSub(id, { stage: "failed", error });
     return { state: "failed", publicUrl: null, error };
+  }
+  /** The post may have gone out but the network never confirmed it: terminal (never resent), surfaced as uncertain. */
+  private async uncertain(id: string, error: string): Promise<StatusResult> {
+    await this.setSub(id, { stage: "uncertain", error });
+    return { state: "uncertain", publicUrl: null, error };
   }
 
   // Media: the browser PUTs the file to our server (social_native_uploads), which stores it in R2 under a public,

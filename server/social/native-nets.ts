@@ -1251,17 +1251,22 @@ async function linkedinPublish(memberId: string, token: string, text: string, me
   const urn = await linkedinPost(token, author, text, content);
   return { stage: "published", container: author, external: urn, url: linkedinPostUrl(urn) };
 }
-/** A waiting video: still processing → look again; failed → say so; AVAILABLE → the post is created now. */
-async function linkedinRead(token: string, container: string): Promise<Read> {
+/** A waiting video: still processing → look again; failed → say so; AVAILABLE → ready, but the post is created only by
+ * the poll that first moved the submission to li_posting (native.ts) — a repeated look must never post twice. */
+async function linkedinRead(token: string, stage: string, container: string): Promise<Read> {
   let c: { video?: unknown; author?: unknown; text?: unknown } = {};
   try { c = JSON.parse(container) ?? {}; } catch { /* refused below */ }
   if (typeof c.video !== "string" || typeof c.author !== "string") return { state: "failed", error: "We lost track of this LinkedIn video; check the account before posting it again" };
+  if (stage === "li_posting") {
+    // The stage was persisted BEFORE this POST, so a lost answer or a crash never leads to a second post.
+    const text = String(c.text ?? "");
+    const urn = await linkedinPost(token, c.author, text, { media: { title: linkedinVideoTitle(text), id: c.video } });
+    return { state: "published", external: urn, url: linkedinPostUrl(urn) };
+  }
   const v = (await linkedinCall(`/rest/videos/${liUrn(c.video)}`, token)).d;
   if (v.status === "PROCESSING_FAILED") return { state: "failed", error: `LinkedIn couldn't process the video${typeof v.processingFailureReason === "string" ? `: ${v.processingFailureReason.slice(0, 160)}` : ""}` };
   if (v.status !== "AVAILABLE") return { state: "submitted" };
-  const text = String(c.text ?? "");
-  const urn = await linkedinPost(token, c.author, text, { media: { title: linkedinVideoTitle(text), id: c.video } });
-  return { state: "published", external: urn, url: linkedinPostUrl(urn) };
+  return { state: "submitted", stage: "li_posting" };
 }
 export async function linkedinDelete(token: string, urn: string): Promise<void> {
   if (!LINKEDIN_POST_URN.test(urn)) throw new SocialError("That isn't a LinkedIn post", 400);
@@ -1371,7 +1376,7 @@ export async function netPublish(api: NetApi, externalId: string, token: string,
 
 /** How far a publish has got; publishes Instagram / Threads containers once they are ready. */
 export async function netRead(api: NetApi, externalId: string, token: string, stage: string, container: string, username?: string | null): Promise<Read> {
-  if (api === "linkedin") return linkedinRead(token, container);
+  if (api === "linkedin") return linkedinRead(token, stage, container);
   if (api === "youtube") return youtubeRead(token, container);
   if (api === "ig_login") {
     const s = await call(`https://graph.instagram.com/v25.0/${container}?${q({ fields: "status_code,status", access_token: token })}`);

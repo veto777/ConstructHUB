@@ -189,7 +189,11 @@ describe("publishing", () => {
     expect(await netRead("linkedin", "yrZCpj2Z12", "AT", "li_video", plan.container!)).toEqual({ state: "submitted" });
     expect(calls[calls.length - 1].raw).toBe("https://api.linkedin.com/rest/videos/urn%3Ali%3Avideo%3AC5505AQH");
     status = "AVAILABLE";
-    expect(await netRead("linkedin", "yrZCpj2Z12", "AT", "li_video", plan.container!)).toEqual({ state: "published", external: "urn:li:ugcPost:7000000000000000002", url: "https://www.linkedin.com/feed/update/urn:li:ugcPost:7000000000000000002/" });
+    // AVAILABLE does not post by itself: the read reports readiness (li_posting), and the caller persists that stage first.
+    expect(await netRead("linkedin", "yrZCpj2Z12", "AT", "li_video", plan.container!)).toEqual({ state: "submitted", stage: "li_posting" });
+    expect(calls.some((c) => c.url.pathname === "/rest/posts")).toBe(false);
+    expect(await netRead("linkedin", "yrZCpj2Z12", "AT", "li_posting", plan.container!)).toEqual({ state: "published", external: "urn:li:ugcPost:7000000000000000002", url: "https://www.linkedin.com/feed/update/urn:li:ugcPost:7000000000000000002/" });
+    expect(calls.filter((c) => c.url.pathname === "/rest/posts")).toHaveLength(1);
     expect(calls[calls.length - 1].body).toMatchObject({ author: "urn:li:organization:2414183", commentary: "Walkthrough\nof the new roof", content: { media: { title: "Walkthrough", id: "urn:li:video:C5505AQH" } } });
     status = "PROCESSING_FAILED";
     expect(await netRead("linkedin", "yrZCpj2Z12", "AT", "li_video", plan.container!)).toEqual({ state: "failed", error: "LinkedIn couldn't process the video: file too short" });
@@ -277,6 +281,8 @@ describe("through NativeClient and the insights (no database)", () => {
       if (sql.includes("FROM social_native_accounts")) return { rows: [acct] };
       if (sql.startsWith("INSERT INTO social_native_submissions")) { subs[args[0]] = { id: args[0], account_id: args[3], platform: args[4], stage: "sending", container_id: null, external_id: null, public_url: null, error: null, attempts: 0, updated_at: new Date() }; return { rows: [] }; }
       if (sql.startsWith("UPDATE social_native_submissions SET stage='deleted'")) { subs[args[1]].stage = "deleted"; return { rows: [] }; }
+      // The li_video → li_posting claim: atomic, so only the poll that finds li_video still set moves it.
+      if (sql.includes("SET stage='li_posting'")) { const sub = subs[args[0]]; if (sub.stage !== "li_video") return { rows: [] }; sub.stage = "li_posting"; return { rows: [{ id: sub.id }] }; }
       if (sql.startsWith("UPDATE social_native_submissions SET")) { const keys = sql.slice("UPDATE social_native_submissions SET ".length).split(",updated_at")[0].split(",").map((k) => k.split("=")[0]); keys.forEach((k, i) => (subs[args[0]][k] = args[i + 1])); return { rows: [] }; }
       if (sql.includes("FROM social_native_submissions WHERE tenant=$1 AND idem_key")) return { rows: [] };
       if (sql.includes("FROM social_native_submissions")) return { rows: [subs[args[args.length - 1]]].filter(Boolean) };
