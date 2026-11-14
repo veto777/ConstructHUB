@@ -14,8 +14,10 @@
  *
  * "Has access" mirrors hasAnyAccess: a platform admin, a plan (a trial counts), a plan paused for a payment (so the
  * owner can reach Billing and fix the card), an à la carte item in force, the Call Assistant (running or paused),
- * the CRM, or a seat in another owner's agency workspace whose plan includes the team. The answer is cached per
- * account for 30 s (server/platform-access-cache.ts); billing changes forget it at once.
+ * the CRM, or a seat in another owner's agency workspace whose plan includes the team. A ConstructHUB Social
+ * subscription is NOT here on purpose: it opens the social product's own paths (OPEN_WITHOUT_PLAN, self-gated by
+ * server/social's module checks), never the platform's data tools. The answer is cached per account for 30 s
+ * (server/platform-access-cache.ts); billing changes forget it at once.
  */
 import type { Request, Response, NextFunction } from "express";
 import { PAYMENT_NEEDED_STATUSES, PLAN_KEYS } from "@shared/plans";
@@ -27,16 +29,13 @@ export { forgetPlatformAccess, PLATFORM_ACCESS_TTL_MS } from "./platform-access-
 
 /** The slice of the entitlements the decision reads. */
 export type PlatformAccessEntitlements = Pick<Entitlements,
-  "isPlatformAdmin" | "plan" | "accessPlan" | "subscriptionStatus" | "alacarte" | "addonModules" | "addonModulesPaused">
-  & Partial<Pick<Entitlements, "social">>;
+  "isPlatformAdmin" | "plan" | "accessPlan" | "subscriptionStatus" | "alacarte" | "addonModules" | "addonModulesPaused">;
 
 /** Does the account's own platform record give it anything (no CRM or agency lookups)? Pure. */
 export function ownPlatformAccess(ent: PlatformAccessEntitlements): boolean {
   if (ent.isPlatformAdmin || ent.plan || ent.accessPlan) return true;
   if (PAYMENT_NEEDED_STATUSES.includes(ent.subscriptionStatus ?? "")) return true;
   if ((ent.alacarte?.active?.length ?? 0) > 0) return true;
-  // A ConstructHUB Social plan (its own subscription), in force or paused for a payment.
-  if (ent.social?.plan || ent.social?.pausedPlan) return true;
   return ent.addonModules?.callAssistant === true || ent.addonModulesPaused?.callAssistant === true;
 }
 
@@ -48,19 +47,28 @@ export function hasPlatformAccess(input: { ent: PlatformAccessEntitlements; crmA
 /**
  * /api paths an account with no platform access may still use, as path prefixes (a prefix matches itself and
  * anything under it, never a longer sibling: "/api/review" does not open "/api/reviews"). Read from the routes
- * themselves; every one is a sign-in, buying, account, help or public-link path, never a tool.
+ * themselves; every one is a sign-in, buying, account, help or public-link path, never a platform tool. The CRM,
+ * the agency workspace and the ConstructHUB Social suite are their own products with their own gates
+ * (server/crm/*, agency/routes.ts workspaceEntitled/teamEntitled, social/routes.ts requireModule), so their
+ * prefixes stay open for the accounts those products are sold to.
  */
 export const OPEN_WITHOUT_PLAN: readonly string[] = [
   // Signing in and out, sign-up, 2FA, devices, re-auth, the profile; what the account has.
   "/api/auth", "/api/entitlements",
   // Buying: plans and the cart (checkout, portal, change plan, add-ons, the webhook), à la carte, the Call
   // Assistant's own subscription, invoices and payment methods, the founding offer, the trial-code invite.
-  "/api/stripe", "/api/alacarte", "/api/call-assistant/billing", "/api/social/billing", "/api/billing", "/api/pricing",
+  "/api/stripe", "/api/alacarte", "/api/call-assistant/billing", "/api/billing", "/api/pricing",
   "/api/beta-codes/redeem", "/api/beta-codes/status",
   // The CRM is its own product with its own gate (server/crm/*).
   "/api/crm",
-  // Finding and opening a workspace someone shared (agency/routes.ts /me and /workspace answer without a plan).
-  "/api/agency/me", "/api/agency/workspace",
+  // ConstructHUB Social (its own subscription, sold on social.<domain>): the whole suite self-gates on
+  // requireModule("socialPublishing") and friends — a social plan in force passes, a paused one gets the 402
+  // there, never here, so it can still reach Billing and fix the card. The OAuth callbacks land on a session-bound
+  // state, the webhooks and data-deletion callbacks carry their own signatures, the billing routes their own auth.
+  "/api/social",
+  // The agency workspace gates itself on the owner's plan (agency/routes.ts route(): workspaceEntitled /
+  // teamEntitled — a social Agency plan's agencyWorkspace module counts); /me and /workspace answer without one.
+  "/api/agency",
   // The account itself: settings, UI prefs, API keys, deletion; its security log; notifications.
   "/api/account", "/api/account-activity", "/api/notifications", "/api/notification-prefs",
   // Help: Hub, the Google Ads consultant chat, error reports, the issue desk, the support line, contact forms.
@@ -82,17 +90,20 @@ export const OPEN_WITHOUT_PLAN: readonly string[] = [
   "/api/click-guard/track", "/api/click-guard/script", "/api/click-guard/exclusion-list", "/api/vpn-shield/track",
   "/api/vpn-shield/script",
   // Webhooks and machine callers (their own signatures/tokens), the public and Code APIs (their own keys).
-  // The social networks' deletion callbacks and the /data-deletion page's status check (social/deletion.ts).
-  "/api/inbound-mail", "/api/social/outstand/webhook", "/api/social/native/tiktok/webhook", "/api/social/native/data-deletion",
-  "/api/social/native/instagram/data-deletion", "/api/social/native/instagram/deauthorize", "/api/social/native/meta",
-  "/api/social/native/threads/delete", "/api/social/native/threads/uninstall",
-  "/api/social/bluesky/client-metadata.json", "/api/social/bluesky/jwks.json", "/api/lsa/telegram/webhook",
+  "/api/inbound-mail", "/api/lsa/telegram/webhook",
   "/api/voice", "/api/voice-ingest", "/api/voice-internal", "/api/laml", "/api/ops-internal", "/api/ci",
   "/api/app/push-token", "/api/v1", "/api/dev",
 ];
 
 /** A contract a customer signs by link: /api/contracts/:token, …/sign, …/checkout (never /create or /user/list). */
 const CONTRACT_LINK = /^\/api\/contracts\/(?!create$|user$)[^/]+(?:\/(?:sign|checkout))?$/;
+
+/**
+ * A ConstructHUB Social brand is a business_locations row (client/src/social-site: the list and POST create —
+ * creating self-gates on requirePlan, which a social plan's standalone base passes). Only the collection and one
+ * own row: the Google Places search, imports and analytics under it stay platform tools.
+ */
+const BRAND_PATH = /^\/api\/locations(?:\/\d+)?$/;
 
 /**
  * Is this path open to an account with no platform access? Express matches routes case-insensitively and with an
@@ -103,7 +114,7 @@ export function isOpenWithoutPlan(rawPath: string): boolean {
   let path = rawPath.toLowerCase();
   while (path.length > 1 && path.endsWith("/")) path = path.slice(0, -1);
   if (!path.startsWith("/api/")) return true;
-  if (CONTRACT_LINK.test(path)) return true;
+  if (CONTRACT_LINK.test(path) || BRAND_PATH.test(path)) return true;
   return OPEN_WITHOUT_PLAN.some((p) => path === p || path.startsWith(`${p}/`));
 }
 

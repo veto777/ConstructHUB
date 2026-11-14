@@ -214,15 +214,18 @@ describe("existing ConstructHUB customers keep exactly what they had", () => {
 });
 
 describe("the API paywall", () => {
-  it("lets a social plan holder through (in force or paused for a payment), and keeps the product's billing open without a plan", async () => {
+  it("a social plan is not platform access; the product's own paths stay open and self-gate (server/platform-access.ts)", async () => {
     const { ownPlatformAccess, isOpenWithoutPlan } = await import("../platform-access");
     const none = { isPlatformAdmin: false, plan: null, accessPlan: null, subscriptionStatus: null, alacarte: { active: [], paused: [], tiers: {} }, addonModules: { callAssistant: false }, addonModulesPaused: { callAssistant: false } } as any;
     expect(ownPlatformAccess(none)).toBe(false);
-    expect(ownPlatformAccess({ ...none, social: { plan: "starter", pausedPlan: null, status: "trialing" } })).toBe(true);
-    expect(ownPlatformAccess({ ...none, social: { plan: null, pausedPlan: "pro", status: "past_due" } })).toBe(true);
+    // In force or paused, the subscription opens the social suite's paths — never the platform's data tools.
+    expect(ownPlatformAccess({ ...none, social: { plan: "starter", pausedPlan: null, status: "trialing" } })).toBe(false);
+    expect(ownPlatformAccess({ ...none, social: { plan: null, pausedPlan: "pro", status: "past_due" } })).toBe(false);
     expect(ownPlatformAccess({ ...none, social: { plan: null, pausedPlan: null, status: "canceled" } })).toBe(false);
     for (const p of ["/api/social/billing/plans", "/api/social/billing/subscription", "/api/social/billing/checkout", "/api/social/billing/portal"]) expect(isOpenWithoutPlan(p), p).toBe(true);
-    for (const p of ["/api/social", "/api/social/posts", "/api/social/native/connect", "/api/social/billingx", "/api/locations"]) expect(isOpenWithoutPlan(p), p).toBe(false);
+    for (const p of ["/api/social", "/api/social/posts", "/api/social/native/connect", "/api/locations", "/api/locations/12"]) expect(isOpenWithoutPlan(p), p).toBe(true);
+    // A longer sibling is not under the prefix; an unknown path beneath it simply has no route (404).
+    for (const p of ["/api/socialx", "/api/locations/search-google", "/api/databases", "/api/counties", "/api/permits/map"]) expect(isOpenWithoutPlan(p), p).toBe(false);
   });
 });
 
