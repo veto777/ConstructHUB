@@ -21,14 +21,19 @@ import { encryptToken, decryptToken } from "../gbp/token-crypto";
 const enc = (v: string): string => { const b = encryptToken(v); if (!b) throw new SocialError("Social connections can't be stored right now", 503); return b; };
 const dec = (v: string): string => { const t = decryptToken(v); if (!t) throw new SocialError("This account's saved sign-in can't be read; reconnect it", 409); return t; };
 import { SocialError } from "./client";
+import { socialLogTenant } from "./log";
 import { isPlatformAdmin } from "../admin";
 import type { PostPayload, SocialAccount, SocialClient, StatusResult, SubmitResult, UploadStart } from "./provider";
-import { netConfigured, netExchange, netPublish, netRead, netRefresh, needsRefresh, netScopes, tiktokCreatorInfo, tiktokRevoke, blueskyLogin, pinterestBoards, redditSubreddits, tumblrBlogs, mastodonExchange, mastodonDelete, type CreatorInfo, type NetApi } from "./native-nets";
+import { netConfigured, netExchange, netPublish, netRead, netRefresh, needsRefresh, netScopes, tiktokCreatorInfo, tiktokRevoke, blueskyLogin, pinterestBoards, redditSubreddits, tumblrBlogs, linkedinPages, mastodonExchange, mastodonDelete, type CreatorInfo, type NetApi } from "./native-nets";
+import { youtubeRevoke, youtubeWatchUrl, type YoutubeSend } from "./native-youtube";
+import type { YoutubeStore } from "../youtube/client";
 import { blueskyOauthConfigured, blueskyOauthRefresh, blueskyOauthPublish, blueskyOauthDelete, oauthNeedsRefresh, type OauthSession } from "./bluesky-oauth";
 
 export const NATIVE_MARK = "native:";
 export const GRAPH = "https://graph.facebook.com/v25.0";
 const PENDING_MINUTES = 15;
+/** Seconds to wait before each look at a YouTube video that is still processing (server/youtube/customer-service.ts CHECK_LADDER_S). */
+const YOUTUBE_LOOKS_S = [60, 120, 300, 900, 3600, 21600];
 const UPLOAD_MAX_BYTES = 250 * 1024 * 1024;
 
 /** Networks this provider can connect, given the apps configured. Pure on env. */
@@ -45,12 +50,14 @@ export function nativeNetworks(env: NodeJS.ProcessEnv = process.env): string[] {
     ...(netConfigured("reddit", env) ? ["reddit"] : []),
     ...(netConfigured("mastodon", env) ? ["mastodon"] : []),
     ...(netConfigured("tumblr", env) ? ["tumblr"] : []),
+    ...(netConfigured("linkedin", env) ? ["linkedin"] : []),
+    ...(netConfigured("youtube", env) ? ["youtube"] : []),
   ];
 }
 /** Connect-screen network → which sign-in it uses. `instagram_direct` = Instagram login (no Facebook Page needed). */
-export const NETWORK_API: Record<string, NetApi | "meta"> = { facebook: "meta", instagram: "meta", instagram_direct: "ig_login", threads: "threads", tiktok: "tiktok", x: "x", bluesky: "bluesky", pinterest: "pinterest", reddit: "reddit", mastodon: "mastodon", tumblr: "tumblr" };
-const API_PLATFORM: Record<NetApi, string> = { ig_login: "instagram", threads: "threads", tiktok: "tiktok", x: "x", bluesky: "bluesky", pinterest: "pinterest", reddit: "reddit", mastodon: "mastodon", tumblr: "tumblr" };
-const API_NETWORK: Record<NetApi, string> = { ig_login: "instagram_direct", threads: "threads", tiktok: "tiktok", x: "x", bluesky: "bluesky", pinterest: "pinterest", reddit: "reddit", mastodon: "mastodon", tumblr: "tumblr" };
+export const NETWORK_API: Record<string, NetApi | "meta"> = { facebook: "meta", instagram: "meta", instagram_direct: "ig_login", threads: "threads", tiktok: "tiktok", x: "x", bluesky: "bluesky", pinterest: "pinterest", reddit: "reddit", mastodon: "mastodon", tumblr: "tumblr", linkedin: "linkedin", youtube: "youtube" };
+const API_PLATFORM: Record<NetApi, string> = { ig_login: "instagram", threads: "threads", tiktok: "tiktok", x: "x", bluesky: "bluesky", pinterest: "pinterest", reddit: "reddit", mastodon: "mastodon", tumblr: "tumblr", linkedin: "linkedin", youtube: "youtube" };
+const API_NETWORK: Record<NetApi, string> = { ig_login: "instagram_direct", threads: "threads", tiktok: "tiktok", x: "x", bluesky: "bluesky", pinterest: "pinterest", reddit: "reddit", mastodon: "mastodon", tumblr: "tumblr", linkedin: "linkedin", youtube: "youtube" };
 export const nativeConfigured = (env: NodeJS.ProcessEnv = process.env) => nativeNetworks(env).length > 0;
 /** Someone signed in, as far as ConstructHUB Direct cares: their email (req.user, or a users row). */
 export type NativeViewer = { email?: string | null } | null | undefined;
@@ -180,9 +187,10 @@ async function graph(method: "GET" | "POST" | "DELETE", path: string, params: Re
 
 // ── connecting ──────────────────────────────────────────────────────────────────────────────────────────────
 
-export type PendingOAuth = { codeVerifier?: string; state: string; userId: number; businessId: number | null; network: string; expires: number };
-export const newOAuthState = (userId: number, businessId: number | null, network: string): PendingOAuth =>
-  ({ ...(network === "x" ? { codeVerifier: randomBytes(32).toString("base64url") } : {}), state: randomBytes(32).toString("base64url"), userId, businessId, network, expires: nativeDeps.now() + 10 * 60_000 });
+/** `redirect`: YouTube's callback on the host the customer is signed in on — Google wants the same address at the exchange. */
+export type PendingOAuth = { codeVerifier?: string; redirect?: string; state: string; userId: number; businessId: number | null; network: string; expires: number };
+export const newOAuthState = (userId: number, businessId: number | null, network: string, redirect?: string): PendingOAuth =>
+  ({ ...(network === "x" ? { codeVerifier: randomBytes(32).toString("base64url") } : {}), ...(redirect ? { redirect } : {}), state: randomBytes(32).toString("base64url"), userId, businessId, network, expires: nativeDeps.now() + 10 * 60_000 });
 /** The callback belongs to the sign-in we started for this signed-in user, and it is not stale. Pure. */
 export function oauthStateMatches(p: PendingOAuth | undefined | null, userId: number | undefined, state: unknown): p is PendingOAuth {
   if (!p || typeof state !== "string" || p.userId !== userId || p.expires < nativeDeps.now()) return false;
@@ -271,11 +279,12 @@ async function upsertAccount(tenant: string, platform: string, externalId: strin
      ON CONFLICT(tenant,platform,external_id) DO UPDATE SET name=$5,picture=$6,parent_id=$7,token_enc=$8,scopes=$9,api=$10,refresh_enc=$11,token_expires_at=$12,owner_user_id=COALESCE($13,social_native_accounts.owner_user_id),oauth_enc=$14,needs_reconnect=false,last_error=null,updated_at=now()`,
     [randomUUID(), tenant, platform, externalId, name.slice(0, 200), picture, parentId, enc(token), JSON.stringify(more.scopes ?? META_SCOPES),
      more.api ?? "meta", more.refresh ? enc(more.refresh) : null, more.expiresAt ?? null, more.owner ?? null, more.oauthEnc ?? null]);
+  await socialLogTenant(tenant, { action: "account.connected", status: "ok", account: name, platform, detail: "Signed in on the network; ConstructHUB can post to this account." });
 }
 
 /** Back from Instagram login, Threads or TikTok: the signed-in account is connected straight away (no page to pick). */
-export async function nativeNetConnect(api: NetApi, tenant: string, code: string, verifier?: string): Promise<string> {
-  const s = await netExchange(api, code, verifier);
+export async function nativeNetConnect(api: NetApi, tenant: string, code: string, verifier?: string, redirect?: string): Promise<string> {
+  const s = await netExchange(api, code, verifier, redirect);
   await upsertAccount(tenant, API_PLATFORM[api], s.externalId, s.name, s.picture, null, s.token, { api, refresh: s.refresh, expiresAt: s.expiresAt, scopes: s.scopes, owner: s.externalId });
   return API_NETWORK[api];
 }
@@ -310,9 +319,20 @@ async function revokeTikTok(rows: { token_enc: string }[]) {
 export async function removeNativeAccounts(tenant: string): Promise<number> {
   const { rows: tt } = await pool.query("SELECT token_enc FROM social_native_accounts WHERE tenant=$1 AND api='tiktok'", [tenant]);
   await revokeTikTok(tt);
+  // YouTube: the grant goes at Google too, unless another of this person's connections rides on it (./native-youtube.ts).
+  const { rows: yt } = await pool.query("SELECT external_id,refresh_enc FROM social_native_accounts WHERE tenant=$1 AND api='youtube'", [tenant]);
+  await youtubeRevoke(tenant, yt.map((r) => ({ external_id: String(r.external_id), refresh: r.refresh_enc ? decryptToken(r.refresh_enc) : null })));
   const { rowCount } = await pool.query("DELETE FROM social_native_accounts WHERE tenant=$1", [tenant]);
   await pool.query("DELETE FROM social_native_pending WHERE tenant=$1", [tenant]);
   return rowCount ?? 0;
+}
+
+/** "Disconnect this account": one connected account goes, with its tokens (TikTok is told to revoke them). The caller tidies posts and mappings (./accounts.ts). */
+export async function removeNativeAccount(tenant: string, id: string): Promise<{ name: string; platform: string } | null> {
+  const { rows: [a] } = await pool.query("DELETE FROM social_native_accounts WHERE tenant=$1 AND id=$2 RETURNING name,platform,api,token_enc", [tenant, id]);
+  if (!a) return null;
+  if (a.api === "tiktok") await revokeTikTok([a]);
+  return { name: a.name, platform: a.platform };
 }
 
 /**
@@ -335,7 +355,7 @@ export async function removeTikTokOpenId(openId: string): Promise<number> {
 
 // ── publishing ──────────────────────────────────────────────────────────────────────────────────────────────
 
-export type NativeRow = { id: string; platform: string; external_id: string; name: string; parent_id: string | null; token_enc: string; needs_reconnect: boolean; api: string; refresh_enc: string | null; token_expires_at: Date | null; oauth_enc: string | null };
+export type NativeRow = { id: string; platform: string; external_id: string; name: string; parent_id: string | null; token_enc: string; needs_reconnect: boolean; api: string; refresh_enc: string | null; token_expires_at: Date | null; oauth_enc: string | null; scopes?: unknown };
 type Row = NativeRow;
 type Sub = { id: string; account_id: string; platform: string; stage: string; container_id: string | null; external_id: string | null; public_url: string | null; error: string | null; attempts: number };
 
@@ -377,11 +397,11 @@ export class NativeClient implements SocialClient {
     this.hash = createHash("sha256").update(`native:${tenant}`).digest("hex");
   }
   private async rows(): Promise<Row[]> {
-    const { rows } = await pool.query("SELECT id,platform,external_id,name,parent_id,token_enc,needs_reconnect,api,refresh_enc,token_expires_at,oauth_enc FROM social_native_accounts WHERE tenant=$1 ORDER BY platform,name", [this.tenant]);
+    const { rows } = await pool.query("SELECT id,platform,external_id,name,parent_id,token_enc,needs_reconnect,api,refresh_enc,token_expires_at,oauth_enc,scopes FROM social_native_accounts WHERE tenant=$1 ORDER BY platform,name", [this.tenant]);
     return rows;
   }
   private async row(id: string): Promise<Row> {
-    const { rows: [r] } = await pool.query("SELECT id,platform,external_id,name,parent_id,token_enc,needs_reconnect,api,refresh_enc,token_expires_at,oauth_enc FROM social_native_accounts WHERE tenant=$1 AND id=$2", [this.tenant, id]);
+    const { rows: [r] } = await pool.query("SELECT id,platform,external_id,name,parent_id,token_enc,needs_reconnect,api,refresh_enc,token_expires_at,oauth_enc,scopes FROM social_native_accounts WHERE tenant=$1 AND id=$2", [this.tenant, id]);
     if (!r) throw new SocialError("That social account is no longer connected; reconnect it", 409);
     return r;
   }
@@ -404,21 +424,28 @@ export class NativeClient implements SocialClient {
         return token;
       } catch (e) {
         await db.query("ROLLBACK");
-        await this.markReconnect(acct.id, e);
+        await this.markReconnect(acct.id, e, true);
         throw e;
       } finally { db.release(); }
     }
     const token = dec(acct.token_enc);
     if (acct.api === "meta" || !needsRefresh(acct.api as NetApi, acct.token_expires_at ? new Date(acct.token_expires_at) : null)) return token;
     try {
-      const f = await netRefresh(acct.api as NetApi, token, acct.refresh_enc ? dec(acct.refresh_enc) : null);
+      const f = await netRefresh(acct.api as NetApi, token, acct.refresh_enc ? dec(acct.refresh_enc) : null, acct.token_expires_at ? new Date(acct.token_expires_at) : null);
+      if (acct.api === "linkedin" && f.token === token) return token;   // nothing to renew with (no refresh token): the stored one is used to its last day
       await pool.query("UPDATE social_native_accounts SET token_enc=$3,refresh_enc=$4,token_expires_at=$5,updated_at=now() WHERE tenant=$1 AND id=$2",
         [this.tenant, acct.id, enc(f.token), f.refresh ? enc(f.refresh) : acct.refresh_enc, f.expiresAt]);
       return f.token;
-    } catch (e) { await this.markReconnect(acct.id, e); throw e; }
+    } catch (e) { await this.markReconnect(acct.id, e, true); throw e; }
   }
-  private async markReconnect(accountId: string, e: unknown) {
-    if ((e as any)?.reconnect) await pool.query("UPDATE social_native_accounts SET needs_reconnect=true,last_error=$3,updated_at=now() WHERE tenant=$1 AND id=$2", [this.tenant, accountId, String((e as Error).message).slice(0, 300)]);
+  private async markReconnect(accountId: string, e: unknown, refreshing = false) {
+    const said = String((e as Error)?.message ?? "").slice(0, 300);
+    // Social Media > Logs (./log.ts): a token that would not refresh, and the moment an account starts asking to be reconnected (once, not on every later call).
+    if (refreshing) await socialLogTenant(this.tenant, { action: "account.token_refresh_failed", status: "error", accountId, detail: said, dedupeMinutes: 360 });
+    if (!(e as any)?.reconnect) return;
+    const { rows: [a] } = await pool.query(`UPDATE social_native_accounts SET needs_reconnect=true,last_error=$3,updated_at=now() WHERE tenant=$1 AND id=$2
+      RETURNING name,platform,(SELECT o.needs_reconnect FROM social_native_accounts o WHERE o.tenant=$1 AND o.id=$2) AS was`, [this.tenant, accountId, said]);
+    if (a && !a.was) await socialLogTenant(this.tenant, { action: "account.needs_reconnect", status: "error", account: a.name, platform: a.platform, detail: said });
   }
   /** A ready-to-use Bluesky OAuth session (DPoP key + tokens), refreshed and persisted when the access token is near expiry. */
   private async oauthSession(acct: Row): Promise<OauthSession> {
@@ -444,9 +471,9 @@ export class NativeClient implements SocialClient {
   /** An account and a token that is valid now (refreshed when it was about to expire). */
   async credentials(accountId: string): Promise<{ row: NativeRow; token: string }> { const row = await this.row(accountId); return { row, token: await this.token(row) }; }
   /** A submission of this connection, or null. */
-  async submissionRow(id: string): Promise<{ id: string; account_id: string; platform: string; stage: string; external_id: string | null; public_url: string | null } | null> {
+  async submissionRow(id: string): Promise<{ id: string; account_id: string; platform: string; stage: string; external_id: string | null; public_url: string | null; container_id?: string | null } | null> {
     if (!/^nat_[\w-]{1,64}$/.test(id)) return null;
-    const { rows: [s] } = await pool.query("SELECT id,account_id,platform,stage,external_id,public_url FROM social_native_submissions WHERE tenant=$1 AND id=$2", [this.tenant, id]);
+    const { rows: [s] } = await pool.query("SELECT id,account_id,platform,stage,external_id,public_url,container_id FROM social_native_submissions WHERE tenant=$1 AND id=$2", [this.tenant, id]);
     return s ?? null;
   }
   /** TikTok's creator_info for the post panel, asked fresh every time (never cached — TikTok's rule). */
@@ -467,10 +494,12 @@ export class NativeClient implements SocialClient {
   }
   async targets(account: SocialAccount) {
     if (account.platform === "facebook") return { kind: "pages" as const, items: [{ id: account.id, name: account.name }] };
-    if (!["pinterest", "reddit", "tumblr"].includes(account.platform)) return null;
+    if (!["pinterest", "reddit", "tumblr", "linkedin"].includes(account.platform)) return null;
     // The sub-destinations this account posts to — Pinterest boards, subreddits, Tumblr blogs — read now; the composer keeps the chosen one on the post.
     const row = await this.row(account.id);
     try {
+      // LinkedIn: the Company Pages the member administers; no Page chosen means their own profile.
+      if (row.api === "linkedin") return { kind: "pages" as const, items: await linkedinPages(await this.token(row)) };
       const items = row.api === "pinterest" ? await pinterestBoards(await this.token(row))
         : row.api === "reddit" ? await redditSubreddits(await this.token(row))
         : row.api === "tumblr" ? await tumblrBlogs(await this.token(row)) : null;
@@ -515,6 +544,8 @@ export class NativeClient implements SocialClient {
       if (acct.api !== "meta") {
         const extra: Record<string, any> = { xUsername: acct.name, blueskyHandle: acct.name };
         if (acct.api === "mastodon" && acct.oauth_enc) { try { extra.mastodonInstance = JSON.parse(dec(acct.oauth_enc) || "{}").instance; } catch { /* markReconnect handles a bad record */ } }
+        // YouTube: the upload can outlast the hour an access token lives, so the library gets the account's own token store.
+        if (acct.api === "youtube") extra.youtube = { store: this.youtubeStore(await this.row(acct.id)), userId: Number(/^chu(\d+)b/.exec(this.tenant)![1]) } satisfies YoutubeSend;
         const p = await netPublish(acct.api as NetApi, acct.external_id, token, text, media, { ...payload.post.target, ...extra });
         await this.setSub(id, { stage: p.stage, container_id: p.container ?? null, external_id: p.external ?? null, public_url: p.url ?? null, error: p.error ?? null });
       } else if (acct.platform === "facebook") await this.facebookSend(id, acct, token, text, media);
@@ -528,6 +559,24 @@ export class NativeClient implements SocialClient {
       throw e;
     }
     return { submissionId: id };
+  }
+
+  /** The YouTube library's view of one channel's tokens (server/youtube/client.ts): what it refreshes is saved on the account. */
+  private youtubeStore(acct: Row): YoutubeStore {
+    let grant = { channelId: acct.external_id, refreshToken: acct.refresh_enc ? dec(acct.refresh_enc) : null, accessToken: dec(acct.token_enc) as string | null,
+      expiresAt: acct.token_expires_at ? new Date(acct.token_expires_at) : null, scopes: Array.isArray(acct.scopes) ? acct.scopes.map(String) : [], needsReconnect: acct.needs_reconnect };
+    return {
+      load: async () => grant,
+      saveAccess: async (t) => {
+        grant = { ...grant, accessToken: t.accessToken, expiresAt: t.expiresAt, refreshToken: t.refreshToken ?? grant.refreshToken };
+        await pool.query("UPDATE social_native_accounts SET token_enc=$3,refresh_enc=COALESCE($4,refresh_enc),token_expires_at=$5,updated_at=now() WHERE tenant=$1 AND id=$2",
+          [this.tenant, acct.id, enc(t.accessToken), t.refreshToken ? enc(t.refreshToken) : null, t.expiresAt]);
+      },
+      markNeedsReconnect: async (reason) => {
+        grant = { ...grant, needsReconnect: true };
+        await pool.query("UPDATE social_native_accounts SET needs_reconnect=true,last_error=$3,updated_at=now() WHERE tenant=$1 AND id=$2", [this.tenant, acct.id, reason.slice(0, 300)]);
+      },
+    };
   }
 
   private async setSub(id: string, f: Partial<Sub>) {
@@ -580,7 +629,20 @@ export class NativeClient implements SocialClient {
     if (!acct) return { state: "failed", publicUrl: null, error: "That social account is no longer connected" };
     try {
       const token = await this.token(acct);
-      if (acct.api !== "meta" && ["ig_container", "th_container", "tt_publish"].includes(s.stage)) {
+      if (acct.api === "youtube" && s.stage === "yt_processing") {
+        // YouTube has the video; each look costs API quota, so they follow the YouTube panel's ladder (1, 2, 5, 15 min, 1 h, 6 h) and then stop.
+        const wait = YOUTUBE_LOOKS_S[s.attempts];
+        const here = async () => { await this.setSub(s.id, { stage: "published" }); return { state: "published" as const, publicUrl: s.public_url ?? youtubeWatchUrl(s.container_id), error: null }; };
+        if (wait === undefined) return here();
+        if (nativeDeps.now() - new Date(s.updated_at).getTime() < wait * 1000) return { state: "submitted", publicUrl: null, error: null };
+        // A look that could not be made (quota, the network) is spent all the same: the video is on YouTube either way.
+        const r = await netRead("youtube", acct.external_id, token, s.stage, s.container_id).catch((e) => { if ((e as any)?.reconnect) throw e; return { state: "submitted" as const, error: undefined }; });
+        if (r.state === "failed") return this.fail(s.id, r.error ?? "YouTube refused the video");
+        if (r.state === "published") return here();
+        await this.setSub(s.id, { attempts: s.attempts + 1 });
+        return { state: "submitted", publicUrl: null, error: null };
+      }
+      if (acct.api !== "meta" && ["ig_container", "th_container", "tt_publish", "li_video"].includes(s.stage)) {
         const r = await netRead(acct.api as NetApi, acct.external_id, token, s.stage, s.container_id, acct.api === "tiktok" || acct.api === "bluesky" ? acct.name : null);
         if (r.state === "failed") return this.fail(s.id, r.error ?? "The network refused the post");
         if (r.state === "submitted") {
@@ -616,6 +678,8 @@ export class NativeClient implements SocialClient {
     } catch (e) {
       await this.markReconnect(acct.id, e);
       if ((e as SocialError).status === 429 || (e as SocialError).status === 502) return { state: "submitted", publicUrl: null, error: null };
+      // YouTube already has the video: a sign-in that died afterwards does not turn the post into a failure.
+      if (s.stage === "yt_processing") { await this.setSub(s.id, { stage: "published" }); return { state: "published", publicUrl: s.public_url, error: null }; }
       return this.fail(s.id, (e as Error).message);
     }
     return { state: "submitted", publicUrl: null, error: null };

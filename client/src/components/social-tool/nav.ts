@@ -3,10 +3,10 @@
  * like SEO SUITE"). Every view is a route under /social-media; the chosen
  * business (?business=) carries from view to view. The views are pages/social-media.tsx`s own sections.
  */
-import { BarChart3, BookOpenText, Bot, CalendarDays, FileText, Inbox, LayoutDashboard, PenSquare, Users } from "lucide-react";
+import { BarChart3, BookOpenText, Bot, CalendarDays, FileText, Inbox, LayoutDashboard, PenSquare, ScrollText, Users } from "lucide-react";
 import type { ToolNavCtx, ToolShellConfig } from "@/components/tool/shell";
 
-export const SOCIAL_VIEWS = ["overview", "calendar", "compose", "posts", "analytics", "inbox", "accounts", "auto", "guides"] as const;
+export const SOCIAL_VIEWS = ["overview", "calendar", "compose", "posts", "logs", "analytics", "inbox", "accounts", "auto", "guides"] as const;
 export type SocialView = (typeof SOCIAL_VIEWS)[number];
 
 /** The address of a view, keeping the chosen business. */
@@ -42,6 +42,7 @@ export function socialNav(): ToolShellConfig {
       tool("calendar", "Calendar", CalendarDays),
       tool("compose", "New post", PenSquare),
       { ...tool("posts", "Posts", FileText), groups: [{ key: "state", items: POST_STATES.map(([state, label]) => ({ key: state || "all", label, to: keep("posts", { state }), params: state ? { state } : undefined })) }] },
+      tool("logs", "Logs", ScrollText),
       tool("analytics", "Analytics", BarChart3),
       tool("inbox", "Inbox", Inbox),
       tool("accounts", "Accounts", Users),
