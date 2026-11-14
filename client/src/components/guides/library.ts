@@ -112,9 +112,9 @@ export const WALKTHROUGHS: Walkthrough[] = [
     steps: [
       "Add your business details in Locations. Sync that location’s Google business photos and reviews if you want those content sources.",
       "In Social Media → Compose, select the accounts/pages to use. Open Auto mode and choose Use accounts selected in Compose.",
-      "Choose cadence, content mix, timezone, blackout hours, business instructions, writing examples, and daily AI budget. Add factual offers under Content sources. Use Sync recent GBP updates to import live standard updates from linked Google locations; refresh is queued in the background and only imports the selected business. Check the refresh status; generation uses recent stored sources.",
+      "Choose cadence, content mix, timezone, blackout hours, business instructions, writing examples, and the daily writing help limit. Add factual offers under Content sources. Use Sync recent GBP updates to import live standard updates from linked Google locations; refresh is queued in the background and only imports the selected business. Check the refresh status; generation uses recent stored sources.",
       "Start with Approval queue, enable auto mode and Save auto settings. Generate draft from saved settings queues a preview without publishing; results appear in the calendar after the worker runs.",
-      "Review AI-generated drafts in Calendar & queue; edit the text and choose Approve & queue.",
+      "Review the drafts written for you in Calendar & queue; edit the text and choose Approve & queue.",
       "Only choose Fully automatic if you authorize generated posts to publish without review. Disabling auto mode returns pending automatic posts to drafts. Missing source material is reported instead of invented. Remove expired offers promptly.",
     ],
   },

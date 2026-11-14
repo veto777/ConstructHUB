@@ -78,7 +78,7 @@ const settingsMessages: Record<string, string> = {
   cadence: "Posts per period must be a whole number from 1 to 7.",
   blackoutStart: "Blackout start must be an hour from 0 to 23.",
   blackoutEnd: "Blackout end must be an hour from 0 to 23.",
-  aiDailyBudget: "Daily AI budget must be a whole number from 0 to 20.",
+  aiDailyBudget: "Daily writing help must be a whole number from 0 to 20.",
   timezone: "Enter a valid timezone, for example America/New_York.",
   mix: "Choose at least one content type.",
   instructions: `${businessWord("one", true)} instructions must be 4,000 characters or fewer.`,
@@ -1127,7 +1127,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                   ? "No posts match your search or filters."
                   : view === "inbox" ? "No published posts yet, so there are no comments to answer. Comments on your published posts show up here."
                   : view === "analytics" ? "No published posts yet. Once a post is published, it shows here next to your accounts’ reach and engagement."
-                  : "No posts yet. Compose your first update or generate an AI draft."}
+                  : "No posts yet. Compose your first update, or let ConstructHUB write a draft for you."}
               </p>
             )}
             {showSample({ isLoading, isError: !!error, total: queuePosts.length, filtered: !!(postSearch || postState || postPlatform || calendarDate || onePost), page: offset }) && (
@@ -1231,7 +1231,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
           <section>
             <GoogleSectionHeader
               title="Auto mode"
-              description="AI output is labelled as a draft until approved. Fully automatic mode is your explicit permission to publish generated posts to the saved destinations."
+              description="Posts written for you stay drafts until you approve them. Fully automatic mode is your explicit permission to publish them to the saved destinations."
             />
             <div className="space-y-4">
               <label className="flex items-center gap-2 text-sm">
@@ -1385,9 +1385,9 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                 </label>
               </div>
               <label className="block space-y-1.5 sm:max-w-xs">
-                <span className="text-sm font-medium">Daily AI generation budget (0–20 requests, resets at UTC midnight)</span>
+                <span className="text-sm font-medium">Daily writing help (0–20 uses, resets at UTC midnight)</span>
                 <Input
-                  aria-label="Daily AI budget"
+                  aria-label="Daily writing help"
                   type="number"
                   min={0}
                   max={20}
@@ -1646,7 +1646,7 @@ function PostRow({
         </span>
         {p.ai_generated && (
           <span className="g-chip g-chip--sm">
-            AI-generated{p.state === "draft" ? " draft" : ""}
+            {p.state === "draft" ? "Draft written for you" : "Written for you"}
           </span>
         )}
         {dirty && <span className="g-chip g-chip--sm" data-testid={`chip-post-unsaved-${p.id}`}>Unsaved edit</span>}

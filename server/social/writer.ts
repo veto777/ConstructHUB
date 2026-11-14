@@ -39,7 +39,7 @@ export const writerDeps = {
 export const NOTHING_MESSAGE = "There isn’t enough here to write a post from. Say what the post is about in a sentence or two.";
 export const NO_DRAFT_MESSAGE = "We couldn’t get a usable draft this time, so nothing was changed. Try again in a moment.";
 const BUDGET_MESSAGE = {
-  business: "This business has used today’s writing help. It starts again tomorrow; you can raise the daily limit in Auto mode.",
+  business: "You’ve used all of today’s writing help for this one. It starts again tomorrow; you can raise the daily limit in Auto mode.",
   account: "Your account has used today’s writing help. It starts again tomorrow.",
 } as const;
 

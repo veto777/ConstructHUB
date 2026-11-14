@@ -1,6 +1,6 @@
 /**
- * The two daily budgets every piece of AI writing in Social Media counts against — auto mode's drafts and the
- * composer's writing help alike: the business's own daily budget (Auto mode → "Daily AI budget", 0–20, default 3)
+ * The two daily budgets every piece of writing help in Social Media counts against — auto mode's drafts and the
+ * composer's writing help alike: the business's own daily budget (Auto mode → "Daily writing help", 0–20, default 3)
  * and the account's (SOCIAL_AI_OWNER_DAILY_BUDGET, default 20; a platform admin's account is never refused).
  * One generation = one unit of each, taken before the model is called. A business-less (account-wide) connection
  * has only the one budget, as before.

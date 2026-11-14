@@ -218,7 +218,7 @@ describe("writing with the model faked", () => {
     const e = await writePost(7, 3, { topic: "We open at 7 on Saturday", platforms: [] }).catch((x) => x);
     expect(e).toBeInstanceOf(SocialError);
     expect(e.status).toBe(429);
-    expect(e.message).toMatch(/used today’s writing help/);
+    expect(e.message).toMatch(/all of today’s writing help/);
     expect(e.message).not.toMatch(/\bAI\b/);
     writerDeps.takeBudget = async () => "account";
     await expect(editText(7, 3, { action: "shorter", text: "We open at 7 on Saturday." })).rejects.toMatchObject({ status: 429 });

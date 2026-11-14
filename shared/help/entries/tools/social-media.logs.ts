@@ -12,6 +12,6 @@ const entry: HelpDraft = {
     "Choose Open post on a line to see that post and retry it, move it to drafts, duplicate it or delete it.",
     "Choose Load more to read older lines.",
   ],
-  howItWorks: "Each line is written when the action happens: creating, scheduling, approving, editing, cancelling, retrying, duplicating or deleting a post, sending it, the network confirming or refusing it, comments you add, reply to, hide or delete, and AI drafts. Lines are kept for 90 days. A line about a post that was deleted later stays, marked Post deleted. The list refreshes every 30 seconds, and times show in your browser’s time zone.",
+  howItWorks: "Each line is written when the action happens: creating, scheduling, approving, editing, cancelling, retrying, duplicating or deleting a post, sending it, the network confirming or refusing it, comments you add, reply to, hide or delete, and drafts written for you. Lines are kept for 90 days. A line about a post that was deleted later stays, marked Post deleted. The list refreshes every 30 seconds, and times show in your browser’s time zone.",
 };
 export default entry;

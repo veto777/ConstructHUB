@@ -407,7 +407,7 @@ describe("real Postgres, mocked provider publishing", () => {
     });
     await expect(
       userLock(userId, (c) => generateDue(c, userId, generate, true)),
-    ).rejects.toThrow("budget");
+    ).rejects.toThrow("writing help");
     expect(generate).toHaveBeenCalledTimes(1);
     await workerUser(userId, make, generate);
     expect(generate).toHaveBeenCalledTimes(1);

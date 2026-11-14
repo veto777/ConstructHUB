@@ -570,7 +570,7 @@ export function postSystemPrompt(general: boolean): string {
 /** One post draft: cleaned of tool markup and reasoning; a bad answer is retried once, then a 502. */
 export async function generatePostText(context: unknown, client?: ChatClient): Promise<string> {
   if (!client && !process.env.AI_INTEGRATIONS_OPENAI_API_KEY)
-    throw socialMisconfigured("Social Media post writing is not set up on this server yet: no AI provider is configured.");
+    throw socialMisconfigured("Social Media post writing is not set up on this server yet.");
   const { general, ...facts } = (context && typeof context === "object" ? context : { context }) as Record<string, unknown>;
   const source = JSON.stringify(facts);
   // The brand's own description ("About this brand") when it has one; otherwise the general wording for a ConstructHUB
@@ -592,7 +592,7 @@ export async function generatePostText(context: unknown, client?: ChatClient): P
     }, { minChars: 10, sources: [source] });
     return text;
   } catch (e) {
-    if (e instanceof AiAnswerError) throw new SocialError("AI returned no usable draft", 502);
+    if (e instanceof AiAnswerError) throw new SocialError("We couldn’t get a usable draft this time, so nothing was changed. Try again in a moment.", 502);
     throw e;
   }
 }
@@ -705,7 +705,7 @@ export async function generateDue(
   }
   // Both daily budgets (./ai-budget.ts), shared with the composer's writing help.
   const budget = await takeSocialAiBudget(userId, businessId, s.aiDailyBudget);
-  if (budget !== "ok") throw new SocialError(budget === "business" ? "Daily business AI budget reached" : "Daily social AI budget reached", 429);
+  if (budget !== "ok") throw new SocialError(budget === "business" ? "You’ve used all of today’s writing help. It resets tomorrow." : "Your account has used all of today’s writing help. It resets tomorrow.", 429);
   const voice = usableVoice(row.brand_voice);
   // An account on a ConstructHUB Social plan alone can be any business; every other account keeps the contractor
   // prompt and the business facts it always sent.

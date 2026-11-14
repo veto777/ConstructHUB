@@ -78,7 +78,7 @@ export function BusinessSelector({ value, onChange, accountTotal }: { value: str
         />
         {error && <p role="alert" className="text-sm text-destructive">Could not load {businessWord("many")}.</p>}
         {/* The account-total call decides which empty state applies: an empty account says so (and
-            points at Locations) even mid-search; a live search/filter with businesses in the account
+            points at where one is added) even mid-search; a live search/filter with businesses in the account
             says nothing matched. The page result's own total can't tell those apart — it is already
             filtered, so a zero-match search reports total 0. */}
         {!error && data && (data.items || []).length === 0 && accountTotal === 0 && (
@@ -151,7 +151,7 @@ export function BusinessSelector({ value, onChange, accountTotal }: { value: str
           <div className="flex flex-wrap gap-2">
             {[["settings", "Enable selected auto modes"], ["disable", "Disable selected auto modes"], ["sync", "Refresh selected GBP sources"], ["generate", "Generate selected drafts"]].map(([kind, label]) => <GooglePill key={kind} disabled={!ids.length || mutation.isPending} onClick={() => enqueue(kind === "disable" ? "settings" : kind, true, kind !== "disable")} label={label} />)}
           </div>
-          <p className="text-xs text-muted-foreground">Enabling uses each business&rsquo;s existing content mix and AI budget. Automatic publishing is explicit permission for every selected business. Shared owner AI limits still apply.</p>
+          <p className="text-xs text-muted-foreground">{`Enabling uses each ${businessWord()}’s existing content mix and daily writing limit. Automatic publishing is explicit permission for every selected ${businessWord()}. The account-wide daily writing limit still applies.`}</p>
           <h3 className="g-card__title g-card__title--md">Bulk results</h3>
           <Input aria-label="Search bulk results" type="search" value={jobSearch} onChange={e => { setJobSearch(e.target.value); setJobOffset(0); }} placeholder={`Search ${businessWord()} or status`} />
           {(jobs?.items || []).length > 0 && <GoogleList>{(jobs?.items || []).map((j: any) => <p key={j.id} className="g-card text-sm">{j.business_name} · {j.kind} · {j.state}{j.error ? <span className="g-closed"> — {j.error}</span> : ""}</p>)}</GoogleList>}

@@ -310,7 +310,7 @@ test("connect, compose, schedule, approve an AI draft, configure automatic mode,
     .click();
   await openView(page, "posts");
   await expect(
-    page.getByText("AI-generated draft", { exact: true }),
+    page.getByText("Draft written for you", { exact: true }),
   ).toBeVisible();
   await page.getByLabel(/^Edit draft for /).fill("Reviewed AI fixture");
   await page.getByRole("button", { name: "Approve & queue" }).click();
@@ -319,7 +319,7 @@ test("connect, compose, schedule, approve an AI draft, configure automatic mode,
   ).toBeVisible();
   await openView(page, "auto");
   await page.getByLabel("Publishing mode").selectOption("automatic");
-  await page.getByLabel("Daily AI budget").fill("2");
+  await page.getByLabel("Daily writing help").fill("2");
   await page.getByRole("button", { name: "Save auto settings" }).click();
   await expect.poll(() => state.settings.mode).toBe("automatic");
   await openView(page, "accounts");
@@ -652,7 +652,7 @@ test("zero-match post search says so instead of pretending the account is empty"
   await expect(page.getByTestId("text-social-posts-empty")).toHaveText("No posts match your search or filters.");
   // No filter with no posts at all keeps the original empty-state copy.
   await page.getByLabel("Search calendar", { exact: true }).fill("");
-  await expect(page.getByTestId("text-social-posts-empty")).toHaveText("No posts yet. Compose your first update or generate an AI draft.");
+  await expect(page.getByTestId("text-social-posts-empty")).toHaveText("No posts yet. Compose your first update, or let ConstructHUB write a draft for you.");
 });
 
 test("unsaved-edit gate names the businesses and Discard all edits reverts every edit", async ({ page }) => {

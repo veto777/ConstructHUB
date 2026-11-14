@@ -67,7 +67,7 @@ const fieldMessages: Record<string, string> = {
   timezone: "Enter a valid timezone, for example America/New_York.",
   blackoutStart: "Blackout start must be an hour from 0 to 23.",
   blackoutEnd: "Blackout end must be an hour from 0 to 23.",
-  aiDailyBudget: "Daily AI budget must be a whole number from 0 to 20.",
+  aiDailyBudget: "Daily writing help must be a whole number from 0 to 20.",
   kind: "Choose a source type.",
   businessIds: "Choose between 1 and 1,000 different ones.",
   handle: "Enter the Bluesky handle, like yourbusiness.bsky.social.",
