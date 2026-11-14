@@ -1,7 +1,8 @@
 /**
  * ConstructHUB Social's landing page (social.<domain>/, signed out). It says what the product does in plain
- * sentences, shows the product as it is (the real Posts view, client/public/feature-shots), the three plans from
- * the price book and the FAQ. No customer counts, testimonials or made-up numbers.
+ * sentences, shows the product as it is (real screens of the social host, taken on a fictional sample brand —
+ * client/public/feature-shots/socialSuite-*), the three plans from the price book and the FAQ. No customer
+ * counts, testimonials or made-up numbers.
  */
 import { Link } from "wouter";
 import { BarChart3, CalendarDays, FileText, Inbox, PenSquare, Send, Users, Bot } from "lucide-react";
@@ -15,11 +16,23 @@ const trialWords = SOCIAL_TRIAL_DAYS > 0 ? `Free for ${SOCIAL_TRIAL_DAYS} days` 
 
 const FEATURES: { icon: any; title: string; body: string }[] = [
   { icon: Send, title: "Write once, post everywhere", body: `Write a post, pick the accounts, and it goes out to each one. You can change the wording for a single network before it is sent. Works with ${socialNetworkList()}.` },
-  { icon: CalendarDays, title: "A calendar for what is going out", body: "Schedule a post for a day and time, or post it now. The calendar shows every scheduled and published post, by day, for one brand or all of them." },
+  { icon: CalendarDays, title: "A calendar for what is going out", body: "Schedule a post for a day and time, or post it now. The calendar shows every scheduled and published post, by day, for one brand or all of them. On Pro and Agency, a weekly posting schedule gives queued posts the next free time." },
   { icon: Inbox, title: "One inbox for comments", body: "Comments on your posts land in one inbox. Reply, hide or delete a comment without opening each network." },
   { icon: BarChart3, title: "Numbers for each account and post", body: "See the numbers each network reports for every connected account over the last 7 or 28 days, and for each post." },
   { icon: FileText, title: "A log of every post", body: "Every post keeps its status: draft, scheduled, published or failed. When a post fails, the log shows the reason." },
   { icon: Users, title: "Each brand on its own", body: "A brand has its own accounts, calendar, inbox and posts. Switch brands from the menu at the top. Nothing is shared between them." },
+];
+
+/**
+ * The rest of the product, shot on the same fictional sample brand as the hero image. Below the fold: every
+ * image lazy, with its size so the page does not jump while it loads.
+ */
+const GALLERY: { src: string; alt: string; caption: string }[] = [
+  { src: "/feature-shots/socialSuite-2.webp", alt: "The Overview: the brand's connected accounts, its upcoming posts, the week by day, and the next free posting times.", caption: "The Overview: accounts, what is coming up, and the week by day." },
+  { src: "/feature-shots/socialSuite-3.webp", alt: "The Calendar: a week with scheduled posts on their days and the posting schedule's free times under them.", caption: "The Calendar: every post by day, with the posting schedule's free times." },
+  { src: "/feature-shots/socialSuite-4.webp", alt: "New post: the accounts the post goes to, and Write it for me open with the notes it starts from.", caption: "New post, with Write it for me on Pro and Agency." },
+  { src: "/feature-shots/socialSuite-5.webp", alt: "Analytics: posts published, views, likes, comments and shares for the period, by network and by post.", caption: "Analytics: the numbers each network reports, by network and by post." },
+  { src: "/feature-shots/socialSuite-6.webp", alt: "The Inbox: published posts with their comment counts, and the chosen post ready to answer.", caption: "The Inbox: comments on your posts, answered in one place." },
 ];
 
 export default function SocialLandingPage() {
@@ -45,10 +58,10 @@ export default function SocialLandingPage() {
 
       <Section className="pb-14">
         <figure className={`${CARD} overflow-hidden`}>
-          <img src="/feature-shots/social-1.webp" width={1600} height={1000} loading="eager" decoding="async"
-            alt="The Posts view: a list of scheduled and draft posts with their network, time and status, and buttons to approve or cancel each one."
+          <img src="/feature-shots/socialSuite-1.webp" width={1440} height={900} loading="eager" decoding="async"
+            alt="The Posts view: a list of scheduled posts for the fictional Sample Coffee Co., each with its network, time and status, and buttons to cancel, move or duplicate it."
             className="block h-auto w-full" data-testid="img-social-product" />
-          <figcaption className="border-t border-mkt-rule px-5 py-3 text-[14px] text-mkt-muted">The Posts view: every post with its network, time and status.</figcaption>
+          <figcaption className="border-t border-mkt-rule px-5 py-3 text-[14px] text-mkt-muted">The Posts view: every post with its network, time and status. The business shown is a made-up sample.</figcaption>
         </figure>
       </Section>
 
@@ -61,6 +74,19 @@ export default function SocialLandingPage() {
               <h3 className="mt-3 text-[18px] font-bold">{f.title}</h3>
               <p className="mt-2 text-[15px] leading-relaxed text-mkt-ink-soft">{f.body}</p>
             </article>
+          ))}
+        </div>
+      </Section>
+
+      <Section className="pb-16" id="see-it">
+        <h2 className="font-display text-[32px] font-semibold leading-tight sm:text-[40px]">See it working</h2>
+        <p className="mt-3 max-w-2xl text-[16px] text-mkt-ink-soft">Real screens of the product. The business in them is Sample Coffee Co., a made-up shop we use for pictures.</p>
+        <div className="mt-8 grid gap-6 md:grid-cols-2">
+          {GALLERY.map((g) => (
+            <figure key={g.src} className={`${CARD} overflow-hidden`}>
+              <img src={g.src} width={1440} height={900} loading="lazy" decoding="async" alt={g.alt} className="block h-auto w-full" />
+              <figcaption className="border-t border-mkt-rule px-5 py-3 text-[14px] text-mkt-muted">{g.caption}</figcaption>
+            </figure>
           ))}
         </div>
       </Section>
