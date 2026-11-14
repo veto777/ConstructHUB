@@ -69,6 +69,12 @@ export const destinationSchema = z
     boardId: opaqueId.optional(),
     title: z.string().max(100).optional(),
     privacy: z.enum(["public", "private", "unlisted"]).default("private"),
+    // YouTube (ConstructHUB Direct, server/social/native-youtube.ts): the answers YouTube requires of the uploader are
+    // never defaulted — made for kids stays unanswered and the Community Guidelines / rights box unticked until the
+    // customer does it; tags are optional, separated by commas.
+    madeForKids: z.boolean().optional(),
+    youtubeCertified: z.boolean().optional(),
+    tags: z.string().max(600).optional(),
     // TikTok (Content Sharing Guidelines, docs/social-apps/tiktok.md §5.2): who can view has NO default — "" until
     // the customer picks one of the creator's own options; comments / Duet / Stitch are off until ticked.
     tiktokPrivacy: z.enum(["", ...tiktokPrivacyLevels]).default(""),
@@ -206,8 +212,12 @@ export function postPayload(
       title: d.title,
       privacyStatus: d.privacy,
       shouldNotifySubscribers: false,
-      isMadeForKids: false,
+      isMadeForKids: d.madeForKids === true,
       containsSyntheticMedia: ai,
+      // The native adapter's fields (youtubePlan): no answer → no madeForKids, and the video is not sent.
+      ...(d.madeForKids === undefined ? {} : { madeForKids: d.madeForKids }),
+      certified: d.youtubeCertified === true,
+      ...(d.tags?.trim() ? { tags: d.tags } : {}),
     });
   if (d.platform === "tiktok") {
     // The stored payload's field names; the native adapter (server/social/native-nets.ts tiktokPlan) reads the same ones.

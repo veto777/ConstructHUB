@@ -341,8 +341,8 @@ export function registerSocialRoutes(
     res.setHeader("Cache-Control", "no-store");
     res.redirect(302, await nativeCallback(req, user.id));
   });
-  // Instagram login, Threads, TikTok, X, Pinterest, Reddit and Tumblr come back here (each registered as its app's redirect URI).
-  for (const [path, api] of [["instagram", "ig_login"], ["threads", "threads"], ["tiktok", "tiktok"], ["x", "x"], ["pinterest", "pinterest"], ["reddit", "reddit"], ["tumblr", "tumblr"]] as const) {
+  // Instagram login, Threads, TikTok, X, Pinterest, Reddit, Tumblr, LinkedIn and YouTube come back here (each registered as its app's redirect URI).
+  for (const [path, api] of [["instagram", "ig_login"], ["threads", "threads"], ["tiktok", "tiktok"], ["x", "x"], ["pinterest", "pinterest"], ["reddit", "reddit"], ["tumblr", "tumblr"], ["linkedin", "linkedin"], ["youtube", "youtube"]] as const) {
     app.get(`/api/social/native/${path}/callback`, async (req: Request, res: Response) => {
       const user = auth(req, res); if (!user) return;
       res.setHeader("Cache-Control", "no-store");

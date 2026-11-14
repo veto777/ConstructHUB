@@ -9,10 +9,15 @@
  *   Threads         followers, views/likes/replies/reposts/quotes; replies reply/hide; delete post
  *   TikTok          followers/following/likes/videos; video likes/comments/shares/views (public videos only);
  *                   no comments and no deleting through the API
+ *   LinkedIn        Pages only: followers, impressions/engagement; post reactions/comments/reposts/impressions; delete post;
+ *                   comments read/add/reply/delete with SOCIAL_LINKEDIN_COMMENTS=on. A member's own profile has no statistics.
+ *   YouTube         subscribers/views/videos (totals); video views/likes/comments; with youtube.force-ssl granted
+ *                   (SOCIAL_YOUTUBE_MANAGE=on): comments read/add/reply/delete and deleting the video
  *
  * Answers are cached for 10 minutes per account / post, and dropped after anything is changed.
  */
-import { xDelete, blueskyDelete, pinterestDelete, redditDelete, tumblrDelete } from "./native-nets";
+import { xDelete, blueskyDelete, pinterestDelete, redditDelete, tumblrDelete, linkedinAuthorOf, linkedinAddComment, linkedinComment, linkedinComments, linkedinCommentsOn, linkedinDelete, linkedinDeleteComment, linkedinPages, linkedinPageStats, linkedinPostStats, type LinkedinComment } from "./native-nets";
+import { youtubeCanManage, youtubeChannelStats, youtubeComment, youtubeComments, youtubeCommentVideo, youtubeDelete, youtubeDeleteComment, youtubeReply, youtubeVideoStats, type YoutubeComment } from "./native-youtube";
 import { pool } from "../db";
 import { SocialError } from "./client";
 import { NativeClient, graphError, nativeDeps, type NativeRow } from "./native";
@@ -32,8 +37,8 @@ const forget = (prefix: string) => { for (const k of cache.keys()) if (k.startsW
 
 // ── calls ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-type Api = "meta" | "ig_login" | "threads" | "tiktok" | "x" | "bluesky" | "pinterest" | "reddit" | "mastodon" | "tumblr";
-const HOST: Record<Exclude<Api, "tiktok" | "x" | "bluesky" | "pinterest" | "reddit" | "mastodon" | "tumblr">, string> = {
+type Api = "meta" | "ig_login" | "threads" | "tiktok" | "x" | "bluesky" | "pinterest" | "reddit" | "mastodon" | "tumblr" | "linkedin" | "youtube";
+const HOST: Record<Exclude<Api, "tiktok" | "x" | "bluesky" | "pinterest" | "reddit" | "mastodon" | "tumblr" | "linkedin" | "youtube">, string> = {
   meta: "https://graph.facebook.com/v25.0", ig_login: "https://graph.instagram.com/v25.0", threads: "https://graph.threads.net/v1.0",
 };
 async function req(url: string, init: RequestInit): Promise<{ r: Response; d: any }> {
@@ -100,6 +105,19 @@ async function accountStatsFor(row: NativeRow, token: string, days: number): Pro
   if (api === "reddit") return { ...out, note: "See your statistics on Reddit." };
   if (api === "mastodon") return { ...out, note: "See your statistics on your Mastodon server." };
   if (api === "tumblr") return { ...out, note: "See your statistics on Tumblr." };
+  if (api === "youtube") {
+    const c = await youtubeChannelStats(token);
+    return { ...out, followers: c.subscribers, views: c.views, posts: c.videos, note: "YouTube gives channel totals here, not a breakdown by period; YouTube Studio has the rest." };
+  }
+  if (api === "linkedin") {
+    // LinkedIn gives statistics for Company Pages only: the Pages this member administers are added up (five at most — every Page is three calls).
+    const pages = (await linkedinPages(token)).slice(0, 5);
+    if (!pages.length) return { ...out, note: "LinkedIn gives statistics for company Pages only; see your profile's on LinkedIn." };
+    const stats = await Promise.all(pages.map((p) => linkedinPageStats(token, p.id, days)));
+    const gained = sum(...stats.map((s) => s.gained));
+    return { ...out, followers: sum(...stats.map((s) => s.followers)), views: sum(...stats.map((s) => s.views)), engagement: sum(...stats.map((s) => s.engagement)),
+      note: `${pages.length === 1 ? `Your LinkedIn Page ${pages[0].name}` : `Your LinkedIn Pages (${pages.map((p) => p.name).join(", ")})`}${gained !== null ? `: ${gained >= 0 ? "+" : ""}${gained} followers in ${days} days` : ""}. LinkedIn gives no statistics for a personal profile.` };
+  }
   if (api === "tiktok") {
     const u = (await tk("/v2/user/info/?fields=follower_count,following_count,likes_count,video_count", token)).data?.user ?? {};
     Object.assign(out, { followers: num(u.follower_count), following: num(u.following_count), likes: num(u.likes_count), posts: num(u.video_count) });
@@ -176,6 +194,14 @@ export async function postStats(client: NativeClient, submissionId: string): Pro
     if (api === "mastodon") return { ...out, note: "See this post’s statistics on your Mastodon server." };
     if (api === "tumblr") return { ...out, note: "See this post’s statistics on Tumblr." };
     const id = sub.external_id;
+    if (api === "youtube") {
+      const v = id ? await youtubeVideoStats(token, id) : null;
+      return v ? { ...out, views: v.views, likes: v.likes, comments: v.comments } : { ...out, note: "YouTube no longer lists this video." };
+    }
+    if (api === "linkedin") {
+      const p = id ? await soft(linkedinPostStats(token, linkedinAuthorOf(sub.container_id), id)) : null;
+      return p ? { ...out, ...p } : { ...out, note: "LinkedIn gives post statistics for company Pages only; see this post’s on LinkedIn." };
+    }
     if (api === "tiktok") {
       // Reading a video's numbers needs the video.list scope, which ConstructHUB does not ask for (docs/social-apps/tiktok.md §2.2).
       return { ...out, note: id ? "See this post's views and likes in the TikTok app." : "Private TikTok posts have no public stats." };
@@ -203,6 +229,10 @@ export async function postStats(client: NativeClient, submissionId: string): Pro
 
 export type Comment = { id: string; text: string; author: string; at: string | null; likes: number | null; hidden: boolean; mine: boolean; canHide: boolean; canDelete: boolean; replies: Comment[] };
 const NO_TIKTOK_COMMENTS = "TikTok doesn't let apps read or answer comments; open the TikTok app for those.";
+const NO_YOUTUBE_COMMENTS = "Manage comments in YouTube Studio.";
+const NO_LINKEDIN_COMMENTS = "Manage comments on LinkedIn.";
+/** LinkedIn comments: switched on (SOCIAL_LINKEDIN_COMMENTS), and only on a Page's post — the member's own posts can't be read back. */
+const linkedinPage = (sub: { container_id?: string | null }): string | null => { const a = linkedinCommentsOn() ? linkedinAuthorOf(sub.container_id) : null; return a?.startsWith("urn:li:organization:") ? a : null; };
 
 const cursor = (after?: string | null) => { if (after == null || after === "") return undefined; if (!/^[\w=+/.-]{1,400}$/.test(after)) throw new SocialError("Invalid page"); return after; };
 const nextOf = (d: any): string | null => (d?.paging?.next && typeof d?.paging?.cursors?.after === "string" ? d.paging.cursors.after : null);
@@ -219,8 +249,27 @@ export async function comments(client: NativeClient, submissionId: string, after
     if (api === "mastodon") return { comments: [], note: "Manage replies on your Mastodon server.", next: null };
     if (api === "tumblr") return { comments: [], note: "Manage notes on Tumblr.", next: null };
     if (api === "tiktok") return { comments: [], note: NO_TIKTOK_COMMENTS, next: null };
+    if (api === "youtube" && !youtubeCanManage(row.scopes)) return { comments: [], note: NO_YOUTUBE_COMMENTS, next: null };
+    if (api === "linkedin" && !linkedinPage(sub)) return { comments: [], note: NO_LINKEDIN_COMMENTS, next: null };
     if (sub.stage !== "published" || !sub.external_id) return { comments: [], note: sub.stage === "deleted" ? "This post was deleted." : "Comments appear once the post is published.", next: null };
     const id = sub.external_id;
+    if (api === "youtube") {
+      const d = await youtubeComments(token, id, page);
+      const map = (c: YoutubeComment): Comment => ({ id: c.id, text: c.text, author: c.author, at: c.at, likes: c.likes, hidden: false, mine: c.authorChannel === row.external_id,
+        canHide: false, canDelete: c.authorChannel === row.external_id, replies: c.replies.map(map) });
+      return { note: null, next: d.next, comments: d.comments.map(map) };
+    }
+    if (api === "linkedin") {
+      const actor = linkedinPage(sub)!;
+      // LinkedIn names a commenter by URN only, and other members' profiles are not ours to read: the Page's own comments carry its name.
+      const map = (c: LinkedinComment, replies: LinkedinComment[] = []): Comment => ({ id: c.id, text: c.text, author: c.actor === actor ? row.name : "LinkedIn member", at: c.at, likes: c.likes, hidden: false,
+        mine: c.actor === actor, canHide: false, canDelete: c.actor === actor, replies: replies.map((r) => map(r)) });
+      const d = await linkedinComments(token, id, page && /^\d{1,6}$/.test(page) ? Number(page) : 0).catch((e) => { if ((e as SocialError).status === 403) return null; throw e; });
+      if (!d) return { comments: [], note: "LinkedIn didn't let ConstructHUB read this post's comments; manage them on LinkedIn.", next: null };
+      const out: Comment[] = [];
+      for (const c of d.comments) out.push(map(c, c.replies && c.urn ? (await soft(linkedinComments(token, c.urn)))?.comments ?? [] : []));
+      return { note: null, next: d.next, comments: out };
+    }
     if (api === "threads") {
       const d = await g("threads", "GET", `${id}/replies`, { fields: "id,text,username,timestamp,hide_status", reverse: true, ...(page ? { after: page } : {}) }, token);
       const me = row.name.replace(/^@/, "");
@@ -270,6 +319,23 @@ async function commentOnPost(api: Api, row: any, postId: string, cid: string, to
   }
   throw wrong();
 }
+/**
+ * The same rule for YouTube and LinkedIn: allowed at all (YouTube: youtube.force-ssl granted; LinkedIn: comments switched
+ * on, a Page's post), and the comment is on this post. Returns LinkedIn's comment (its URN is what a reply hangs under).
+ */
+async function theirComment(api: "youtube" | "linkedin", sub: { external_id: string | null; container_id?: string | null }, row: NativeRow, cid: string, token: string): Promise<LinkedinComment | null> {
+  const wrong = () => new SocialError("That comment isn't on this post", 404);
+  const postId = String(sub.external_id ?? "");
+  if (api === "youtube") {
+    if (!youtubeCanManage(row.scopes)) throw new SocialError(NO_YOUTUBE_COMMENTS);
+    if ((await youtubeCommentVideo(token, cid).catch(() => null)) !== postId) throw wrong();
+    return null;
+  }
+  if (!linkedinPage(sub)) throw new SocialError(NO_LINKEDIN_COMMENTS);
+  const c = await linkedinComment(token, postId, cid);
+  if (!c?.urn) throw wrong();
+  return c;
+}
 const forgetPost = (tenant: string, submissionId: string) => { forget(`${tenant}:comments:${submissionId}`); forget(`${tenant}:post:${submissionId}`); };
 
 /** Answer a comment as the business. */
@@ -281,6 +347,12 @@ export async function replyComment(client: NativeClient, submissionId: string, c
   if (api === "x") throw new SocialError("Manage replies on X.");
   if (api === "tiktok") throw new SocialError(NO_TIKTOK_COMMENTS);
   if (api === "reddit" || api === "mastodon" || api === "tumblr") throw new SocialError("Manage replies on the network itself.");
+  if (api === "youtube" || api === "linkedin") {
+    const parent = await theirComment(api, sub, row, cid, token);
+    const id = api === "youtube" ? await youtubeReply(token, cid, text) : await linkedinAddComment(token, linkedinPage(sub)!, String(sub.external_id), text, parent!.urn);
+    forgetPost(client.tenant, submissionId);
+    return { id };
+  }
   await commentOnPost(api, row, String(sub.external_id ?? ""), cid, token);
   if (api === "threads") {
     if (text.length > 500) throw new SocialError("Threads replies are at most 500 characters");
@@ -307,6 +379,19 @@ export async function addComment(client: NativeClient, submissionId: string, mes
   const postId = String(sub.external_id ?? "");
   if (api === "x") throw new SocialError("Manage replies on X.");
   if (api === "tiktok") throw new SocialError(NO_TIKTOK_COMMENTS);
+  if (api === "youtube") {
+    if (!youtubeCanManage(row.scopes)) throw new SocialError(NO_YOUTUBE_COMMENTS);
+    const id = await youtubeComment(token, row.external_id, postId, text);
+    forgetPost(client.tenant, submissionId);
+    return { id };
+  }
+  if (api === "linkedin") {
+    const actor = linkedinPage(sub);
+    if (!actor) throw new SocialError(NO_LINKEDIN_COMMENTS);
+    const id = await linkedinAddComment(token, actor, postId, text);
+    forgetPost(client.tenant, submissionId);
+    return { id };
+  }
   if (api !== "threads" && api !== "meta" && api !== "ig_login") throw new SocialError("Comment on the network itself.");
   if (api === "threads") {
     if (text.length > 500) throw new SocialError("Threads replies are at most 500 characters");
@@ -330,6 +415,8 @@ export async function hideComment(client: NativeClient, submissionId: string, co
   if (api === "x") throw new SocialError("Manage replies on X.");
   if (api === "tiktok") throw new SocialError(NO_TIKTOK_COMMENTS);
   if (api === "reddit" || api === "mastodon" || api === "tumblr") throw new SocialError("Manage replies on the network itself.");
+  if (api === "youtube") throw new SocialError("Hide comments in YouTube Studio.");
+  if (api === "linkedin") throw new SocialError("LinkedIn doesn't let apps hide comments; do it on LinkedIn.");
   await commentOnPost(api, row, String(sub.external_id ?? ""), cid, token);
   if (api === "threads") await g("threads", "POST", `${cid}/manage_reply`, { hide: hidden }, token);
   else if (row.platform === "facebook") await g("meta", "POST", cid, { is_hidden: hidden }, token);
@@ -344,6 +431,13 @@ export async function deleteComment(client: NativeClient, submissionId: string, 
   if (api === "x") throw new SocialError("Manage replies on X.");
   if (api === "tiktok") throw new SocialError(NO_TIKTOK_COMMENTS);
   if (api === "reddit" || api === "mastodon" || api === "tumblr") throw new SocialError("Manage replies on the network itself.");
+  if (api === "youtube" || api === "linkedin") {
+    await theirComment(api, sub, row, cid, token);
+    if (api === "youtube") await youtubeDeleteComment(token, cid);
+    else await linkedinDeleteComment(token, linkedinPage(sub)!, String(sub.external_id), cid);
+    forgetPost(client.tenant, submissionId);
+    return { ok: true };
+  }
   await commentOnPost(api, row, String(sub.external_id ?? ""), cid, token);
   await g(api === "threads" ? "threads" : api === "ig_login" ? "ig_login" : "meta", "DELETE", cid, {}, token);
   forgetPost(client.tenant, submissionId);
@@ -355,17 +449,21 @@ export async function deleteComment(client: NativeClient, submissionId: string, 
 /** Delete it on the network; ConstructHUB keeps the record, marked deleted. Returns the network's name for the message. */
 export async function deletePost(client: NativeClient, submissionId: string): Promise<{ network: string }> {
   const { sub, row, token, api } = await published(client, submissionId);
-  const network = api === "x" ? "X" : api === "bluesky" ? "Bluesky" : api === "pinterest" ? "Pinterest" : api === "tiktok" ? "TikTok" : api === "threads" ? "Threads" : api === "reddit" ? "Reddit" : api === "mastodon" ? "Mastodon" : api === "tumblr" ? "Tumblr" : row.platform === "facebook" ? "Facebook" : "Instagram";
+  const network = api === "x" ? "X" : api === "bluesky" ? "Bluesky" : api === "pinterest" ? "Pinterest" : api === "tiktok" ? "TikTok" : api === "threads" ? "Threads" : api === "reddit" ? "Reddit" : api === "mastodon" ? "Mastodon" : api === "tumblr" ? "Tumblr" : api === "linkedin" ? "LinkedIn" : api === "youtube" ? "YouTube" : row.platform === "facebook" ? "Facebook" : "Instagram";
   if (sub.stage === "deleted") return { network };
   if (sub.stage !== "published") throw new SocialError("This post isn't published yet, so there's nothing to delete on the network.", 409);
   if (api === "tiktok") throw new SocialError("TikTok doesn't let apps delete videos; delete it in the TikTok app.");
   if (!sub.external_id) throw new SocialError(`The network didn't return this post's ID; delete it on ${network}.`);
+  // Deleting a video needs youtube.force-ssl, which the consent asks for only when the owner opted in (SOCIAL_YOUTUBE_MANAGE).
+  if (api === "youtube" && !youtubeCanManage(row.scopes)) throw new SocialError("ConstructHUB wasn't given permission to delete YouTube videos; delete it in YouTube Studio.");
   if (api === "x") await xDelete(token, sub.external_id);
   else if (api === "bluesky") { if (row.oauth_enc) await client.blueskyOauthDeletePost(row, sub.external_id); else await blueskyDelete(row.external_id, token, sub.external_id); }
   else if (api === "pinterest") await pinterestDelete(token, sub.external_id);
   else if (api === "reddit") await redditDelete(token, sub.external_id);
   else if (api === "mastodon") await client.mastodonDeletePost(row, sub.external_id);
   else if (api === "tumblr") await tumblrDelete(token, sub.external_id);
+  else if (api === "linkedin") await linkedinDelete(token, sub.external_id);
+  else if (api === "youtube") await youtubeDelete(token, sub.external_id);
   else await g(api === "threads" ? "threads" : api === "ig_login" ? "ig_login" : "meta", "DELETE", sub.external_id, {}, token);
   await pool.query("UPDATE social_native_submissions SET stage='deleted',updated_at=now() WHERE tenant=$1 AND id=$2", [client.tenant, sub.id]);
   forgetPost(client.tenant, submissionId); forget(`${client.tenant}:acct:${row.id}`);

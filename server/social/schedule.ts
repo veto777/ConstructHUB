@@ -14,6 +14,7 @@ import { pool } from "../db";
 import { postSchema, postPayload, tiktokPrivacyOf, type Destination } from "../../shared/social";
 import { decryptKey, SocialError } from "./client";
 import { OutstandClient, OUTSTAND_MARK } from "./outstand";
+import { youtubePlan } from "./native-youtube";
 import type { SocialClient } from "./provider";
 
 /**
@@ -176,6 +177,11 @@ export async function createPosts(userId: number, raw: unknown, businessId: numb
       }
       // TikTok: a post (not a draft) goes out only with the audience the customer picked — never a default.
       if (!input.draft && d.platform === "tiktok" && !tiktokPrivacyOf(d)) throw new SocialError("Choose who can view this TikTok post.");
+      // YouTube through ConstructHUB Direct: one video, and the uploader's own answers, before anything is queued.
+      if (!input.draft && d.platform === "youtube" && (await connection(userId, clientFactory, businessId)).client.provider === "native") {
+        try { youtubePlan(input.tweaks[d.platform] ?? input.text, input.mediaUrls, postPayload(d, input.tweaks[d.platform] ?? input.text, input.mediaUrls).post.target); }
+        catch (e) { throw new SocialError((e as Error).message); }
+      }
     }
     await c.query("BEGIN");
     try {

@@ -31,6 +31,7 @@ import { AiAnswerError, aiClient, aiComplete, NO_TOOLS_RULE, type ChatClient } f
 import { recordFailure } from "../ops/issues";
 import { getEntitlements, usersWithModule } from "../entitlements";
 import { workerInterval } from "../workers";
+import { oauthBaseUrl } from "../site-context";
 export async function disconnect(userId: number, req: any, businessId: number | null = null) {
   // An Outstand connection also lets go of the accounts at Outstand (best effort; ours are deleted either way).
   const { rows: [conn] } = await pool.query("SELECT key_enc FROM social_connections WHERE user_id=$1 AND business_id IS NOT DISTINCT FROM $2", [userId, businessId]);
@@ -132,10 +133,11 @@ export async function nativeConnectUrl(userId: number, businessId: number | null
         [userId, encryptKey(NATIVE_MARK + tenantFor(userId, businessId), userId), businessId]);
       await logActivity(req, userId, "social.connected", { provider: "native" });
     }
-    const pending = newOAuthState(userId, businessId, network);
-    req.session.socialNativeOAuth = pending;
     const api = NETWORK_API[network];
-    return { authUrl: api === "meta" ? metaAuthUrl(pending.state) : netAuthUrl(api, pending.state, pending.codeVerifier) };
+    // YouTube signs in with the Google client: its callback must be on the host this customer is signed in on (OAUTH_HOSTS).
+    const pending = newOAuthState(userId, businessId, network, api === "youtube" ? `${oauthBaseUrl(req)}/api/social/native/youtube/callback` : undefined);
+    req.session.socialNativeOAuth = pending;
+    return { authUrl: api === "meta" ? metaAuthUrl(pending.state) : netAuthUrl(api, pending.state, pending.codeVerifier, pending.redirect) };
   });
 }
 
@@ -167,7 +169,7 @@ export async function nativeNetCallback(req: any, userId: number, api: NetApi): 
   if (!oauthStateMatches(pending, userId, req.query?.state) || NETWORK_API[pending.network] !== api) return back("connect_error=expired");
   if (typeof req.query?.error === "string" || typeof req.query?.code !== "string") return back("connect_error=cancelled");
   try {
-    const network = await nativeNetConnect(api, tenantFor(userId, business), req.query.code, pending.codeVerifier);
+    const network = await nativeNetConnect(api, tenantFor(userId, business), req.query.code, pending.codeVerifier, pending.redirect);
     await logActivity(req, userId, "social.pages_connected", { provider: "native", network });
     return back(`connected=${network}`);
   } catch (e) {
@@ -286,7 +288,8 @@ export async function nativeRefresh(userId: number, businessId: number | null) {
     if (!(client instanceof NativeClient)) throw new SocialError("This business isn't connected through ConstructHUB", 409);
     const now = await client.accounts();
     const kept = new Map((before as any[]).map((a) => [a.id, a]));
-    const merged = now.map((a) => ({ ...a, ...(kept.get(a.id)?.boards ? { boards: kept.get(a.id).boards } : {}) }));
+    // LinkedIn's Pages are found the way boards are (discoverPages), so they are carried over like them.
+    const merged = now.map((a) => ({ ...a, ...(kept.get(a.id)?.boards ? { boards: kept.get(a.id).boards } : {}), ...(a.platform === "linkedin" && kept.get(a.id)?.pages ? { pages: kept.get(a.id).pages } : {}) }));
     await pool.query("UPDATE social_connections SET accounts=$3,updated_at=now() WHERE user_id=$1 AND business_id IS NOT DISTINCT FROM $2", [userId, scope, JSON.stringify(merged)]);
     if (scope !== null && scope === businessId) await mapOwnAccounts(userId, scope, merged, client.hash);
     return { accounts: merged.map(({ id, platform, name }) => ({ id, platform, name })) };
@@ -296,11 +299,13 @@ export async function nativeRefresh(userId: number, businessId: number | null) {
 /** A business's own direct connection posts to every account on it: keep its post-to list in step with what is
  *  connected (kept choices stay, gone accounts drop, new ones are added), so a freshly connected account shows up
  *  under New post without a separate mapping step. Agency connections shared across businesses still map by hand. */
-async function mapOwnAccounts(userId: number, businessId: number, accounts: any[], hash: string) {
+async function mapOwnAccounts(userId: number, businessId: number, accounts: any[], hash: string, foundPagesOf?: string) {
   const { rows: [cfg] } = await pool.query("SELECT destinations FROM social_business_config WHERE user_id=$1 AND business_id=$2", [userId, businessId]);
   const ids = new Set(accounts.map((a) => a.id));
   const kept: any[] = (cfg?.destinations ?? []).filter((d: any) => ids.has(d.accountId));
   for (const a of accounts) {
+    // LinkedIn posts as the member or as any Page they administer: the Pages just found join the profile in the post-to list.
+    if (a.id === foundPagesOf) for (const pg of a.pages ?? []) if (kept.length < 20 && !kept.some((d) => d.accountId === a.id && d.pageId === pg.id)) kept.push({ accountId: a.id, platform: a.platform, pageId: pg.id });
     if (kept.some((d) => d.accountId === a.id)) continue;
     if (a.pages?.length) for (const pg of a.pages) kept.push({ accountId: a.id, platform: a.platform, pageId: pg.id });
     else if (a.boards?.length) for (const bd of a.boards) kept.push({ accountId: a.id, platform: a.platform, boardId: bd.id });
@@ -340,6 +345,7 @@ export async function discoverPages(
       "UPDATE social_connections SET accounts=$2 WHERE user_id=$1 AND business_id IS NOT DISTINCT FROM $3",
       [userId, JSON.stringify(accounts), connectionBusiness],
     );
+    if (client instanceof NativeClient && a.platform === "linkedin" && connectionBusiness !== null && connectionBusiness === businessId) await mapOwnAccounts(userId, connectionBusiness, accounts, client.hash, a.id);
     return { items:items.slice(0,25),hasMore:items.length>25 };
   });
 }

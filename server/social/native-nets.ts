@@ -10,6 +10,8 @@
  *   x                            SOCIAL_X_CLIENT_ID / _SECRET       api.x.com              access 2 h, rotating refresh
  *   bluesky                      SOCIAL_BLUESKY=on (no app keys)    the account's own PDS   access ~2 h, refresh ~90 days
  *   pinterest                    SOCIAL_PINTEREST_APP_ID / _SECRET  api.pinterest.com/v5    access 30 days, refresh 1 year
+ *   linkedin                     SOCIAL_LINKEDIN_CLIENT_ID / _SECRET api.linkedin.com/rest   access 60 days, refresh 1 year when LinkedIn issues one
+ *   youtube                      SOCIAL_YOUTUBE=on + the Google client www.googleapis.com     access 1 h, refresh token (./native-youtube.ts)
  *
  * Bluesky has no app registration and no review: the customer signs in with an app password made at
  * https://bsky.app/settings/app-passwords (docs/social-apps/bluesky.md). ConstructHUB keeps the session tokens, never
@@ -21,19 +23,22 @@ import { publicIP, siteUrl } from "../sitescan/http";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { execFile } from "node:child_process";
+import { createWriteStream } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { xSplitText, xWeightedLength } from "../../shared/social-x";
 import { recordFailure } from "../ops/issues";
 import { SocialError } from "./client";
+import { youtubeAuthUrl, youtubeConfigured, youtubeExchange, youtubePublish, youtubeRead, youtubeRefresh, youtubeScopes } from "./native-youtube";
 
-export type NetApi = "ig_login" | "threads" | "tiktok" | "x" | "bluesky" | "pinterest" | "reddit" | "mastodon" | "tumblr";
+export type NetApi = "ig_login" | "threads" | "tiktok" | "x" | "bluesky" | "pinterest" | "reddit" | "mastodon" | "tumblr" | "linkedin" | "youtube";
 export type Signed = { externalId: string; name: string; picture: string | null; token: string; expiresAt: Date | null; refresh: string | null; scopes: string[] };
 export type Plan = { error?: string; stage: string; container?: string; external?: string; url?: string | null };
 export type Read = { state: "submitted" | "published" | "failed"; url?: string | null; external?: string; error?: string; stage?: string };
 
-export const netDeps = { http: fetch as typeof fetch, mediaHttp: xMediaFetch, env: () => process.env, now: () => Date.now(), sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) };
+export const netDeps = { http: fetch as typeof fetch, mediaHttp: xMediaFetch, mediaFile: xMediaFile, env: () => process.env, now: () => Date.now(), sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) };
 const base = () => (process.env.APP_URL || "https://constructhub.us").replace(/\/$/, "");
 export const netRedirect = (api: NetApi) => `${base()}/api/social/native/${api === "ig_login" ? "instagram" : api}/callback`;
 
@@ -52,8 +57,13 @@ const SCOPES: Record<NetApi, string[]> = {
   mastodon: ["read", "write"],
   // Tumblr: who signed in and their blogs, posting, and a refresh token.
   tumblr: ["basic", "write", "offline_access"],
+  // Community Management API (docs/social-apps/linkedin.md §2.2): post as a Page and as the member, list the Pages the
+  // member administers (and their statistics), read the Page's posts back, and who signed in.
+  linkedin: ["w_member_social", "w_organization_social", "r_organization_social", "rw_organization_admin", "r_basicprofile"],
+  // The YouTube panel's consent (server/youtube/client.ts CUSTOMER_SCOPES); netScopes adds what the owner opted into.
+  youtube: [],
 };
-export const netScopes = (api: NetApi) => SCOPES[api];
+export const netScopes = (api: NetApi) => (api === "linkedin" ? linkedinScopes() : api === "youtube" ? youtubeScopes() : SCOPES[api]);
 
 /** Which of these networks have their app keys (Bluesky needs none: it is switched on with SOCIAL_BLUESKY=on). Pure on env. */
 export function netConfigured(api: NetApi, env: NodeJS.ProcessEnv = process.env): boolean {
@@ -62,6 +72,8 @@ export function netConfigured(api: NetApi, env: NodeJS.ProcessEnv = process.env)
   if (api === "reddit") return /^\S{6,}$/.test(env.SOCIAL_REDDIT_CLIENT_ID ?? "") && /^\S{10,}$/.test(env.SOCIAL_REDDIT_CLIENT_SECRET ?? "");
   if (api === "mastodon") return /^(on|true|1)$/i.test((env.SOCIAL_MASTODON ?? "").trim());
   if (api === "tumblr") return /^\S{6,}$/.test(env.SOCIAL_TUMBLR_CLIENT_ID ?? "") && /^\S{10,}$/.test(env.SOCIAL_TUMBLR_CLIENT_SECRET ?? "");
+  if (api === "linkedin") return /^\S{6,}$/.test(env.SOCIAL_LINKEDIN_CLIENT_ID ?? "") && /^\S{10,}$/.test(env.SOCIAL_LINKEDIN_CLIENT_SECRET ?? "");
+  if (api === "youtube") return youtubeConfigured(env);
   if (api === "x") return !!env.SOCIAL_X_CLIENT_ID?.trim() && !!env.SOCIAL_X_CLIENT_SECRET?.trim();
   if (api === "ig_login") return /^\d{6,30}$/.test(env.SOCIAL_INSTAGRAM_APP_ID ?? "") && /^\S{16,}$/.test(env.SOCIAL_INSTAGRAM_APP_SECRET ?? "");
   if (api === "threads") return /^\d{6,30}$/.test(env.SOCIAL_THREADS_APP_ID ?? "") && /^\S{16,}$/.test(env.SOCIAL_THREADS_APP_SECRET ?? "");
@@ -70,7 +82,7 @@ export function netConfigured(api: NetApi, env: NodeJS.ProcessEnv = process.env)
 
 // ── HTTP ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-function reconnect(): SocialError {
+export function reconnect(): SocialError {
   const e = new SocialError("This account's sign-in has expired or was removed; reconnect it under Connected accounts", 409);
   (e as any).reconnect = true;
   return e;
@@ -118,8 +130,11 @@ const inSec = (s: unknown) => (Number(s) > 0 ? new Date(netDeps.now() + Number(s
 
 // ── signing in ─────────────────────────────────────────────────────────────────────────────────────────────
 
-export function netAuthUrl(api: NetApi, state: string, verifier?: string): string {
+/** `redirect`: only YouTube's, which must be on the host the customer is signed in on (server/site-context.ts oauthBaseUrl). */
+export function netAuthUrl(api: NetApi, state: string, verifier?: string, redirect?: string): string {
   const env = netDeps.env();
+  if (api === "youtube") return youtubeAuthUrl(state, redirect ?? netRedirect(api));
+  if (api === "linkedin") return `https://www.linkedin.com/oauth/v2/authorization?${q({ response_type: "code", client_id: env.SOCIAL_LINKEDIN_CLIENT_ID, redirect_uri: netRedirect(api), state, scope: linkedinScopes().join(" ") })}`;
   if (api === "bluesky") throw new SocialError("Bluesky signs in with an app password, not a sign-in page; use the Bluesky form");
   if (api === "mastodon") throw new SocialError("Mastodon asks for your server first; use the Mastodon form");
   if (api === "reddit") return `https://www.reddit.com/api/v1/authorize?${q({ client_id: env.SOCIAL_REDDIT_CLIENT_ID, response_type: "code", state, redirect_uri: netRedirect(api), duration: "permanent", scope: SCOPES.reddit.join(" ") })}`;
@@ -135,8 +150,10 @@ export function netAuthUrl(api: NetApi, state: string, verifier?: string): strin
 }
 
 /** The code from the network → a long-lived token and who signed in. */
-export async function netExchange(api: NetApi, code: string, verifier?: string): Promise<Signed> {
+export async function netExchange(api: NetApi, code: string, verifier?: string, redirect?: string): Promise<Signed> {
   const env = netDeps.env();
+  if (api === "youtube") return youtubeExchange(code, redirect ?? netRedirect(api));
+  if (api === "linkedin") return linkedinExchange(code);
   if (api === "bluesky") throw new SocialError("Bluesky signs in with an app password, not a sign-in page; use the Bluesky form");
   if (api === "mastodon") throw new SocialError("Mastodon asks for your server first; use the Mastodon form");
   if (api === "reddit") return redditExchange(code);
@@ -176,14 +193,21 @@ export async function netExchange(api: NetApi, code: string, verifier?: string):
   return { externalId: String(t.open_id ?? user.open_id), name: user.username ? `@${user.username}` : String(user.display_name || "TikTok"), picture: user.avatar_url ?? null, token: t.access_token, expiresAt: inSec(t.expires_in), refresh: t.refresh_token ?? null, scopes: granted };
 }
 
-/** A fresh token when the stored one is close to expiring (TikTok, X, Bluesky: within 10 minutes; the others: within 7 days). */
+/** A fresh token when the stored one is close to expiring (TikTok, X, Bluesky, YouTube: within 10 minutes; the others: within 7 days). */
 export function needsRefresh(api: NetApi, expiresAt: Date | null): boolean {
   if (!expiresAt) return false;
   const left = expiresAt.getTime() - netDeps.now();
-  return api === "tiktok" || api === "x" || api === "bluesky" || api === "reddit" || api === "tumblr" ? left < 10 * 60_000 : left < 7 * 86_400_000;
+  return api === "tiktok" || api === "x" || api === "bluesky" || api === "reddit" || api === "tumblr" || api === "youtube" ? left < 10 * 60_000 : left < 7 * 86_400_000;
 }
-export async function netRefresh(api: NetApi, token: string, refresh: string | null): Promise<Pick<Signed, "token" | "expiresAt" | "refresh">> {
+export async function netRefresh(api: NetApi, token: string, refresh: string | null, expiresAt: Date | null = null): Promise<Pick<Signed, "token" | "expiresAt" | "refresh">> {
   const env = netDeps.env();
+  if (api === "youtube") return youtubeRefresh(refresh);
+  if (api === "linkedin") {
+    if (refresh) return linkedinRefresh(refresh);
+    // LinkedIn gives refresh tokens to approved partners only: without one the 60-day token is used to its last day, then the customer reconnects.
+    if (expiresAt && expiresAt.getTime() > netDeps.now()) return { token, expiresAt, refresh: null };
+    throw reconnect();
+  }
   if (api === "bluesky") return blueskyRefresh(refresh);
   if (api === "mastodon") return { token, expiresAt: null, refresh };   // Mastodon access tokens don't expire
   if (api === "reddit") { if (!refresh) throw reconnect(); return redditRefresh(refresh); }
@@ -264,6 +288,26 @@ function xMediaFetch(url: string): Promise<Response> {
       });
       response.on("error", reject);
       response.on("end", () => resolve(new Response(new Uint8Array(Buffer.concat(chunks)))));
+    });
+    request.on("error", reject);
+  });
+}
+/** The same transport, streamed to a file on disk: a video never sits in memory whole (YouTube, ./native-youtube.ts). Returns the bytes written. */
+function xMediaFile(url: string, path: string, max: number): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const request = https.get(url, {
+      agent: false,
+      signal: AbortSignal.timeout(15 * 60_000),
+      lookup: (hostname, options, callback) => lookup(hostname, { all: true }, (err, addresses) => {
+        if (err || !addresses.length || addresses.some((a) => !publicIP(a.address))) return callback(new Error("Media must use a public address"), "", 4);
+        if ((options as any).all) (callback as any)(null, addresses);
+        else callback(null, addresses[0].address, addresses[0].family);
+      }),
+    }, (response) => {
+      if (response.statusCode !== 200) { response.resume(); reject(new Error("Media download failed")); return; }
+      let size = 0;
+      response.on("data", (chunk: Buffer) => { size += chunk.length; if (size > max) request.destroy(new Error("Media too large")); });
+      pipeline(response, createWriteStream(path)).then(() => (size ? resolve(size) : reject(new Error("Media is empty"))), reject);
     });
     request.on("error", reject);
   });
@@ -997,8 +1041,289 @@ export async function tumblrDelete(token: string, external: string): Promise<voi
   await tumblrFetch(`https://api.tumblr.com/v2/blog/${encodeURIComponent(blog.replace(/^@/, ""))}/post/delete`, { token, form: { id } });
 }
 
+// ── LinkedIn (Community Management API, versioned REST): the member's profile + the Pages they administer ─────────
+// docs/social-apps/linkedin.md. Every /rest call carries LinkedIn-Version (YYYYMM) and X-Restli-Protocol-Version 2.0.0.
+
+const LINKEDIN_API = "https://api.linkedin.com";
+export const LINKEDIN_MAX_CHARS = 3000;
+const LINKEDIN_IMAGE_PIXELS = 36_152_320;   // the Images API refuses anything larger
+const LINKEDIN_POST_URN = /^urn:li:(share|ugcPost):\d{1,30}$/;
+/** LinkedIn sunsets each monthly version after about a year: LINKEDIN_API_VERSION moves it without a release. */
+const linkedinVersion = () => { const v = String(netDeps.env().LINKEDIN_API_VERSION ?? "").trim(); return /^20\d{4}$/.test(v) ? v : "202610"; };
+/** The kit's five scopes, plus any the app was later approved for (SOCIAL_LINKEDIN_EXTRA_SCOPES — e.g. the *_social_feed ones comments may need). */
+export function linkedinScopes(env: NodeJS.ProcessEnv = netDeps.env()): string[] {
+  const extra = String(env.SOCIAL_LINKEDIN_EXTRA_SCOPES ?? "").split(/[\s,]+/).filter((s) => /^[rw]{1,2}_[a-z_]{3,60}$/.test(s));
+  return [...new Set([...SCOPES.linkedin, ...extra])];
+}
+/**
+ * Reading and answering comments is off until SOCIAL_LINKEDIN_COMMENTS=on: the application text (docs/social-apps/linkedin.md
+ * §3.1, §5.2) tells LinkedIn that ConstructHUB does not read comments, so that has to change before this does.
+ */
+export const linkedinCommentsOn = (env: NodeJS.ProcessEnv = netDeps.env()) => /^(on|true|1)$/i.test(String(env.SOCIAL_LINKEDIN_COMMENTS ?? "").trim());
+/** A URN as a Rest.li 2.0 path or query value (the parentheses of a comment URN are encoded too). */
+const liUrn = (urn: string) => encodeURIComponent(urn).replace(/\(/g, "%28").replace(/\)/g, "%29");
+export const linkedinPostUrl = (urn: string) => `https://www.linkedin.com/feed/update/${urn}/`;
+
+/** One LinkedIn API call. Errors come as { status, message }; 401 asks to reconnect. `id` is the x-restli-id header of a create. */
+async function linkedinCall(path: string, token: string, init: { method?: string; json?: unknown; restli?: string } = {}): Promise<{ d: any; id: string | null }> {
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}`, "X-Restli-Protocol-Version": "2.0.0" };
+  if (path.startsWith("/rest/")) headers["LinkedIn-Version"] = linkedinVersion();
+  if (init.restli) headers["X-RestLi-Method"] = init.restli;
+  let body: BodyInit | undefined;
+  if (init.json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(init.json); }
+  let r: Response;
+  try { r = await netDeps.http(`${LINKEDIN_API}${path}`, { method: init.method ?? (body ? "POST" : "GET"), headers, body, redirect: "error", signal: AbortSignal.timeout(60_000) }); }
+  catch { throw new SocialError("LinkedIn didn't answer; check the post before sending it again", 502); }
+  const d: any = r.status === 204 ? null : await r.json().catch(() => null);
+  if (!r.ok) {
+    const say = String(d?.message ?? "").slice(0, 200);
+    if (r.status === 401) throw reconnect();
+    if (r.status === 429) throw new SocialError("LinkedIn is limiting how fast we post; it will retry shortly", 429);
+    if (r.status === 403) throw new SocialError("LinkedIn didn't allow it. The person who connected LinkedIn must be an admin of the Page and allow every permission it asks for.", 403);
+    throw new SocialError(say ? `LinkedIn refused it: ${say}` : "LinkedIn refused the request", r.status >= 500 ? 502 : 400);
+  }
+  return { d: d && typeof d === "object" ? d : {}, id: r.headers.get("x-restli-id") };
+}
+async function linkedinToken(form: Record<string, string>): Promise<any> {
+  const env = netDeps.env();
+  let r: Response;
+  try { r = await netDeps.http("https://www.linkedin.com/oauth/v2/accessToken", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ ...form, client_id: String(env.SOCIAL_LINKEDIN_CLIENT_ID), client_secret: String(env.SOCIAL_LINKEDIN_CLIENT_SECRET) }), redirect: "error", signal: AbortSignal.timeout(30_000) }); }
+  catch { throw new SocialError("LinkedIn didn't answer; try again", 502); }
+  const d: any = await r.json().catch(() => null);
+  if (!r.ok || !d?.access_token) {
+    // A refresh token LinkedIn no longer takes (expired after a year, or the member removed the app): reconnect.
+    if (r.status === 401 || (form.grant_type === "refresh_token" && r.status < 500)) throw reconnect();
+    throw new SocialError("LinkedIn refused the sign-in; reconnect the account", r.status >= 500 ? 502 : 400);
+  }
+  return d;
+}
+async function linkedinExchange(code: string): Promise<Signed> {
+  const t = await linkedinToken({ grant_type: "authorization_code", code, redirect_uri: netRedirect("linkedin") });
+  const granted = String(t.scope ?? "").split(/[\s,]+/).filter(Boolean);
+  if (granted.length && !granted.includes("w_member_social") && !granted.includes("w_organization_social")) throw new SocialError("LinkedIn didn't allow posting. Connect again and allow every permission it asks for.");
+  // r_basicprofile: the member's id (the author of profile posts) and name. The picture comes only as addresses that expire, so none is kept.
+  const me = (await linkedinCall("/v2/me", t.access_token)).d;
+  if (typeof me?.id !== "string" || !/^[\w-]{1,60}$/.test(me.id)) throw new SocialError("LinkedIn did not identify the signed-in account", 502);
+  const name = [me.localizedFirstName, me.localizedLastName].filter((n) => typeof n === "string" && n).join(" ") || (typeof me.vanityName === "string" && me.vanityName) || "LinkedIn member";
+  return { externalId: me.id, name, picture: null, token: t.access_token, expiresAt: inSec(t.expires_in ?? 60 * 86400), refresh: t.refresh_token ?? null, scopes: granted.length ? granted : linkedinScopes() };
+}
+async function linkedinRefresh(refresh: string): Promise<Pick<Signed, "token" | "expiresAt" | "refresh">> {
+  const t = await linkedinToken({ grant_type: "refresh_token", refresh_token: refresh });
+  return { token: t.access_token, expiresAt: inSec(t.expires_in ?? 60 * 86400), refresh: t.refresh_token ?? refresh };
+}
+/**
+ * The Company Pages this member administers (the composer's picker; no Page chosen = their own profile). Names are
+ * read one Page at a time: the Development tier does not allow BATCH_GET.
+ */
+export async function linkedinPages(token: string): Promise<{ id: string; name: string }[]> {
+  const ids: string[] = [];
+  for (let start = 0; start < 300; start += 100) {
+    const d = (await linkedinCall(`/rest/organizationAcls?q=roleAssignee&role=ADMINISTRATOR&state=APPROVED&count=100&start=${start}`, token)).d;
+    const found = Array.isArray(d.elements) ? d.elements : [];
+    for (const e of found) { const m = /^urn:li:organization:(\d{1,20})$/.exec(String(e?.organization ?? e?.organizationTarget ?? "")); if (m && !ids.includes(m[1])) ids.push(m[1]); }
+    if (found.length < 100) break;
+  }
+  const out: { id: string; name: string }[] = [];
+  for (const id of ids.slice(0, 50)) {
+    const o = await linkedinCall(`/rest/organizations/${id}`, token).then((r) => r.d, (e) => { if ((e as any)?.reconnect) throw e; return null; });
+    out.push({ id, name: String(o?.localizedName || `LinkedIn Page ${id}`) });
+  }
+  return out;
+}
+
+/**
+ * Post text as LinkedIn's "little" text format takes it: its reserved characters escaped, so a bracket or an underscore
+ * stays what the customer typed (unescaped, LinkedIn cuts the post short). A #hashtag is left alone and becomes one. Pure (tested).
+ */
+export function linkedinText(text: string): string {
+  return text.replace(/[\\|{}@[\]()<>*_~]/g, "\\$&").replace(/#(?![\p{L}\p{N}_])/gu, "\\#");
+}
+/** Who posts: the Page the composer chose (`pageId`), else the member. */
+export function linkedinAuthor(memberId: string, pageId: unknown): string {
+  const page = String(pageId ?? "").trim();
+  if (page && !/^\d{1,20}$/.test(page)) throw new SocialError("Choose your profile or one of your LinkedIn Pages again");
+  return page ? `urn:li:organization:${page}` : `urn:li:person:${memberId}`;
+}
+/** The author kept with a submission (its container: the author URN, or the waiting video's record). */
+export function linkedinAuthorOf(container: string | null | undefined): string | null {
+  if (!container) return null;
+  if (container.startsWith("urn:li:")) return container;
+  try { const a = JSON.parse(container)?.author; return typeof a === "string" ? a : null; } catch { return null; }
+}
+/** What a LinkedIn post will carry. Pure (tested): ≤ 3,000 characters; text, one photo, 2–20 photos, or one video. */
+export function linkedinPlan(text: string, media: string[]): { kind: "text" } | { kind: "image"; url: string } | { kind: "images"; urls: string[] } | { kind: "video"; url: string } {
+  if ([...text].length > LINKEDIN_MAX_CHARS) throw new SocialError("LinkedIn posts are at most 3,000 characters");
+  if (!media.length) {
+    if (!text.trim()) throw new SocialError("LinkedIn needs text, photos or a video");
+    return { kind: "text" };
+  }
+  if (media.some(isVideo)) {
+    if (media.length > 1) throw new SocialError("LinkedIn takes one video, or photos without a video");
+    return { kind: "video", url: media[0] };
+  }
+  if (media.length > 20) throw new SocialError("LinkedIn takes up to 20 photos");
+  return media.length === 1 ? { kind: "image", url: media[0] } : { kind: "images", urls: media };
+}
+/** A public HTTPS file, through the pinned-DNS transport (no bearer, no redirects), bounded. */
+async function linkedinFetch(url: string, max: number, what: string): Promise<Buffer> {
+  const safe = siteUrl(url);
+  if (!safe.startsWith("https://")) throw new SocialError("Use a public HTTPS media URL");
+  try {
+    const response = await netDeps.mediaHttp(safe);
+    if (!response.ok) throw new Error("download failed");
+    const file = Buffer.from(await response.arrayBuffer());
+    if (!file.length || file.length > max) throw new Error("invalid size");
+    return file;
+  } catch { throw new SocialError(`LinkedIn couldn't read the ${what}; use a public HTTPS file under ${Math.round(max / 1024 / 1024)} MB`); }
+}
+/** An image LinkedIn will take: JPG, PNG or GIF under 36,152,320 pixels (anything else — WebP, a huge photo — becomes a JPEG). */
+export async function linkedinImage(file: Buffer): Promise<{ bytes: Uint8Array; type: string }> {
+  const meta = await sharp(file).metadata().catch(() => null);
+  if (!meta?.width || !meta?.height) throw new SocialError("LinkedIn couldn't read that image; use a JPEG, PNG or WebP");
+  const type = meta.format === "png" ? "image/png" : meta.format === "gif" ? "image/gif" : meta.format === "jpeg" ? "image/jpeg" : null;
+  if (type && meta.width * meta.height < LINKEDIN_IMAGE_PIXELS) return { bytes: new Uint8Array(file), type };
+  const out = await sharp(file).rotate().resize({ width: 6000, height: 6000, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 88, mozjpeg: true }).toBuffer();
+  return { bytes: new Uint8Array(out), type: "image/jpeg" };
+}
+/** PUT bytes to an upload address LinkedIn handed out. The bearer goes along only for images, and only to linkedin.com. */
+async function linkedinPut(url: string, bytes: Uint8Array, type: string, bearer?: string): Promise<Response> {
+  let host = "";
+  try { const u = new URL(url); if (u.protocol === "https:") host = u.hostname; } catch { /* refused below */ }
+  if (host !== "linkedin.com" && !host.endsWith(".linkedin.com")) throw new SocialError("LinkedIn sent an unusable upload address", 502);
+  let r: Response;
+  try { r = await netDeps.http(url, { method: "PUT", headers: { "Content-Type": type, ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) }, body: bytes as BodyInit, redirect: "error", signal: AbortSignal.timeout(10 * 60_000) }); }
+  catch { throw new SocialError("LinkedIn's storage didn't accept the file; try again", 502); }
+  if (r.status === 401) throw reconnect();
+  if (!r.ok) throw new SocialError("LinkedIn's storage refused the file", 502);
+  return r;
+}
+async function linkedinUploadImage(token: string, owner: string, url: string): Promise<string> {
+  const img = await linkedinImage(await linkedinFetch(url, 50 * 1024 * 1024, "photo"));
+  const v = (await linkedinCall("/rest/images?action=initializeUpload", token, { json: { initializeUploadRequest: { owner } } })).d?.value;
+  if (typeof v?.uploadUrl !== "string" || typeof v?.image !== "string") throw new SocialError("LinkedIn did not start the photo upload", 502);
+  await linkedinPut(v.uploadUrl, img.bytes, img.type, token);
+  return v.image;
+}
+/** Video: register its size, PUT each part LinkedIn asks for (their ETags are the part ids), finalize. Returns the video URN, still processing. */
+async function linkedinUploadVideo(token: string, owner: string, url: string): Promise<string> {
+  const file = await linkedinFetch(url, 250 * 1024 * 1024, "video");
+  const v = (await linkedinCall("/rest/videos?action=initializeUpload", token, { json: { initializeUploadRequest: { owner, fileSizeBytes: file.length, uploadCaptions: false, uploadThumbnail: false } } })).d?.value;
+  const parts: any[] = Array.isArray(v?.uploadInstructions) ? v.uploadInstructions : [];
+  if (typeof v?.video !== "string" || !parts.length) throw new SocialError("LinkedIn did not start the video upload", 502);
+  const ids: string[] = [];
+  for (const p of parts) {
+    const first = Number(p?.firstByte), last = Number(p?.lastByte);
+    if (!Number.isInteger(first) || !Number.isInteger(last) || first < 0 || first >= file.length || last < first || typeof p?.uploadUrl !== "string") throw new SocialError("LinkedIn sent unusable upload instructions", 502);
+    const r = await linkedinPut(p.uploadUrl, file.subarray(first, Math.min(last + 1, file.length)), "application/octet-stream");
+    const etag = (r.headers.get("etag") ?? "").replace(/^"|"$/g, "");
+    if (!etag) throw new SocialError("LinkedIn did not confirm a part of the video upload", 502);
+    ids.push(etag);
+  }
+  await linkedinCall("/rest/videos?action=finalizeUpload", token, { json: { finalizeUploadRequest: { video: v.video, uploadToken: String(v.uploadToken ?? ""), uploadedPartIds: ids } } });
+  return v.video;
+}
+/** POST /rest/posts: public, on the main feed, published now. The post's URN comes back in the x-restli-id header. */
+async function linkedinPost(token: string, author: string, text: string, content?: Record<string, unknown>): Promise<string> {
+  const r = await linkedinCall("/rest/posts", token, { json: {
+    author, commentary: linkedinText(text), visibility: "PUBLIC",
+    distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
+    ...(content ? { content } : {}), lifecycleState: "PUBLISHED", isReshareDisabledByAuthor: false } });
+  const urn = r.id ?? (typeof r.d?.id === "string" ? r.d.id : "");
+  if (!LINKEDIN_POST_URN.test(urn)) throw new SocialError("LinkedIn did not confirm the post; check the account before posting again", 502);
+  return urn;
+}
+const linkedinVideoTitle = (text: string) => (text.trim().split("\n")[0] || "Video").slice(0, 100);
+/** One LinkedIn post as the member or one of their Pages. Text and photos are published at once; a video waits for LinkedIn to process it. */
+async function linkedinPublish(memberId: string, token: string, text: string, media: string[], target: Record<string, any>): Promise<Plan> {
+  const plan = linkedinPlan(text, media);
+  const author = linkedinAuthor(memberId, target.pageId);
+  if (plan.kind === "video") {
+    // The post can only be made once the video is AVAILABLE (linkedinRead), so what it needs waits in the container.
+    return { stage: "li_video", container: JSON.stringify({ video: await linkedinUploadVideo(token, author, plan.url), author, text }) };
+  }
+  let content: Record<string, unknown> | undefined;
+  if (plan.kind === "image") content = { media: { id: await linkedinUploadImage(token, author, plan.url) } };
+  if (plan.kind === "images") {
+    const images: { id: string }[] = [];
+    for (const url of plan.urls) images.push({ id: await linkedinUploadImage(token, author, url) });
+    content = { multiImage: { images } };
+  }
+  const urn = await linkedinPost(token, author, text, content);
+  return { stage: "published", container: author, external: urn, url: linkedinPostUrl(urn) };
+}
+/** A waiting video: still processing → look again; failed → say so; AVAILABLE → the post is created now. */
+async function linkedinRead(token: string, container: string): Promise<Read> {
+  let c: { video?: unknown; author?: unknown; text?: unknown } = {};
+  try { c = JSON.parse(container) ?? {}; } catch { /* refused below */ }
+  if (typeof c.video !== "string" || typeof c.author !== "string") return { state: "failed", error: "We lost track of this LinkedIn video; check the account before posting it again" };
+  const v = (await linkedinCall(`/rest/videos/${liUrn(c.video)}`, token)).d;
+  if (v.status === "PROCESSING_FAILED") return { state: "failed", error: `LinkedIn couldn't process the video${typeof v.processingFailureReason === "string" ? `: ${v.processingFailureReason.slice(0, 160)}` : ""}` };
+  if (v.status !== "AVAILABLE") return { state: "submitted" };
+  const text = String(c.text ?? "");
+  const urn = await linkedinPost(token, c.author, text, { media: { title: linkedinVideoTitle(text), id: c.video } });
+  return { state: "published", external: urn, url: linkedinPostUrl(urn) };
+}
+export async function linkedinDelete(token: string, urn: string): Promise<void> {
+  if (!LINKEDIN_POST_URN.test(urn)) throw new SocialError("That isn't a LinkedIn post", 400);
+  await linkedinCall(`/rest/posts/${liUrn(urn)}`, token, { method: "DELETE", restli: "DELETE" });
+}
+
+// LinkedIn statistics and comments (server/social/insights.ts). Statistics exist for Pages only (rw_organization_admin).
+const liNum = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const liSum = (rows: any[], pick: (r: any) => unknown): number | null => { const v = rows.map((r) => liNum(pick(r))).filter((n): n is number => n !== null); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
+/** A statistic LinkedIn may not give this Page or this app: null instead of failing the rest. */
+const liSoft = <T>(p: Promise<T>): Promise<T | null> => p.catch((e) => { if ((e as any)?.reconnect) throw e; return null; });
+/** One Page over the last `days`: followers now, followers gained, impressions, and clicks + reactions + comments + reposts. */
+export async function linkedinPageStats(token: string, pageId: string, days: number): Promise<{ followers: number | null; gained: number | null; views: number | null; engagement: number | null }> {
+  const org = liUrn(`urn:li:organization:${pageId}`);
+  const until = netDeps.now(), range = `(timeRange:(start:${until - days * 86_400_000},end:${until}),timeGranularityType:DAY)`;
+  const [size, gains, shares] = await Promise.all([
+    liSoft(linkedinCall(`/rest/networkSizes/${org}?edgeType=COMPANY_FOLLOWED_BY_MEMBER`, token)),
+    liSoft(linkedinCall(`/rest/organizationalEntityFollowerStatistics?q=organizationalEntity&organizationalEntity=${org}&timeIntervals=${range}`, token)),
+    liSoft(linkedinCall(`/rest/organizationalEntityShareStatistics?q=organizationalEntity&organizationalEntity=${org}&timeIntervals=${range}`, token)),
+  ]);
+  const g: any[] = Array.isArray(gains?.d?.elements) ? gains!.d.elements : [], s: any[] = Array.isArray(shares?.d?.elements) ? shares!.d.elements : [];
+  const add = (...v: (number | null)[]) => (v.some((x) => x !== null) ? v.reduce<number>((a, b) => a + (b ?? 0), 0) : null);
+  const t = (k: string) => liSum(s, (r) => r?.totalShareStatistics?.[k]);
+  return { followers: liNum(size?.d?.firstDegreeSize), gained: add(liSum(g, (r) => r?.followerGains?.organicFollowerGain), liSum(g, (r) => r?.followerGains?.paidFollowerGain)),
+    views: t("impressionCount"), engagement: add(t("clickCount"), t("likeCount"), t("commentCount"), t("shareCount")) };
+}
+/** One post's numbers — LinkedIn gives them for a Page's posts only (null for a post on the member's own profile). */
+export async function linkedinPostStats(token: string, author: string | null, urn: string): Promise<{ likes: number | null; comments: number | null; shares: number | null; views: number | null; reach: number | null } | null> {
+  if (!author?.startsWith("urn:li:organization:") || !LINKEDIN_POST_URN.test(urn)) return null;
+  const d = (await linkedinCall(`/rest/organizationalEntityShareStatistics?q=organizationalEntity&organizationalEntity=${liUrn(author)}&${urn.startsWith("urn:li:ugcPost:") ? "ugcPosts" : "shares"}=List(${liUrn(urn)})`, token)).d;
+  const t = (Array.isArray(d.elements) ? d.elements : [])[0]?.totalShareStatistics;
+  return t ? { likes: liNum(t.likeCount), comments: liNum(t.commentCount), shares: liNum(t.shareCount), views: liNum(t.impressionCount), reach: liNum(t.uniqueImpressionsCount) } : null;
+}
+export type LinkedinComment = { id: string; urn: string; text: string; actor: string; at: string | null; likes: number | null; replies: number };
+const linkedinCommentFrom = (e: any): LinkedinComment => ({ id: String(e?.id ?? ""), urn: String(e?.commentUrn ?? ""), text: String(e?.message?.text ?? ""), actor: String(e?.actor ?? ""),
+  at: liNum(e?.created?.time) !== null ? new Date(e.created.time).toISOString() : null, likes: liNum(e?.likesSummary?.totalLikes), replies: liNum(e?.commentsSummary?.aggregatedTotalComments) ?? 0 });
+/** One page (25) of the comments on a post, or of the replies under a comment (`on` is then the comment's URN). */
+export async function linkedinComments(token: string, on: string, start = 0): Promise<{ comments: LinkedinComment[]; next: string | null }> {
+  const d = (await linkedinCall(`/rest/socialActions/${liUrn(on)}/comments?count=25&start=${start}`, token)).d;
+  const found = Array.isArray(d.elements) ? d.elements : [];
+  return { comments: found.map(linkedinCommentFrom), next: found.length >= 25 ? String(start + 25) : null };
+}
+/** One comment of this post by its id, or null when it isn't on it. */
+export async function linkedinComment(token: string, postUrn: string, id: string): Promise<LinkedinComment | null> {
+  if (!/^\d{1,30}$/.test(id)) return null;
+  const d = await liSoft(linkedinCall(`/rest/socialActions/${liUrn(postUrn)}/comments/${id}`, token));
+  return d?.d?.id ? linkedinCommentFrom(d.d) : null;
+}
+/** Comment on the post as `actor` (the Page or the member), or answer one of its comments (`parent`: that comment's URN). */
+export async function linkedinAddComment(token: string, actor: string, postUrn: string, text: string, parent?: string): Promise<string> {
+  const r = await linkedinCall(`/rest/socialActions/${liUrn(parent ?? postUrn)}/comments`, token, { json: { actor, object: postUrn, message: { text }, ...(parent ? { parentComment: parent } : {}) } });
+  return String(r.id ?? r.d?.id ?? "");
+}
+export async function linkedinDeleteComment(token: string, actor: string, postUrn: string, id: string): Promise<void> {
+  if (!/^\d{1,30}$/.test(id)) throw new SocialError("Invalid comment", 400);
+  await linkedinCall(`/rest/socialActions/${liUrn(postUrn)}/comments/${id}?actor=${liUrn(actor)}`, token, { method: "DELETE" });
+}
+
 /** Start a publish. Returns where it got to (a container / publish id to poll). */
 export async function netPublish(api: NetApi, externalId: string, token: string, text: string, media: string[], target: Record<string, any>): Promise<Plan> {
+  if (api === "linkedin") return linkedinPublish(externalId, token, text, media, target);
+  if (api === "youtube") return youtubePublish(target.youtube, text, media, target);
   if (api === "bluesky") return blueskyPublish(externalId, token, text, media, String(target.blueskyHandle ?? ""));
   if (api === "pinterest") return pinterestPublish(token, text, media, target);
   if (api === "reddit") return redditPublish(token, text, media, target);
@@ -1046,6 +1371,8 @@ export async function netPublish(api: NetApi, externalId: string, token: string,
 
 /** How far a publish has got; publishes Instagram / Threads containers once they are ready. */
 export async function netRead(api: NetApi, externalId: string, token: string, stage: string, container: string, username?: string | null): Promise<Read> {
+  if (api === "linkedin") return linkedinRead(token, container);
+  if (api === "youtube") return youtubeRead(token, container);
   if (api === "ig_login") {
     const s = await call(`https://graph.instagram.com/v25.0/${container}?${q({ fields: "status_code,status", access_token: token })}`);
     if (s.status_code === "ERROR" || s.status_code === "EXPIRED") return { state: "failed", error: `Instagram couldn't process the media${s.status ? `: ${String(s.status).slice(0, 160)}` : ""}` };
