@@ -75,7 +75,7 @@ function usePublicHead(path: string, enabled: boolean) {
 function SocialShell({ children }: { children: ReactNode }) {
   const controls = (
     <>
-      <RecentAuthModal /><NotificationBell />
+      <NotificationBell />
       <Link href="/settings" data-testid="link-header-settings" aria-label="Settings"
         className="inline-flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
         <Settings className="h-4 w-4" />
@@ -125,6 +125,17 @@ function WritingUpgrade({ account }: { account: SocialAccount }) {
 }
 
 export default function SocialSiteApp({ user }: { user: Me }) {
+  // One verification dialog above every Social route: /plans and /settings render outside SocialShell, and a
+  // `reauth: true` answer there must still find the listener — with none mounted, apiRequest waits forever.
+  return (
+    <>
+      <RecentAuthModal />
+      <SocialSiteRoutes user={user} />
+    </>
+  );
+}
+
+function SocialSiteRoutes({ user }: { user: Me }) {
   const [location] = useLocation();
   const search = useSearch();
   const account = useSocialAccount(!!user);
