@@ -18,6 +18,7 @@ import { NetworkIcon, networkName } from "@/components/social-week";
 import { destinationLabel } from "@/components/social-drafts";
 import { socialHref } from "@/components/social-tool/nav";
 import type { Destination } from "@shared/social";
+import { businessWord } from "@/lib/site";
 import { Upload } from "lucide-react";
 
 const selectClass = "h-10 w-full rounded-full border border-input bg-background px-4 text-sm";
@@ -139,7 +140,7 @@ export function ImportPosts({ businessId, destinations, accounts, disabled, onDo
                     <p className="font-medium">Posts go to</p>
                     {destinations.length
                       ? <p className="flex flex-wrap gap-x-3 gap-y-1">{destinations.map((d) => <span key={`${d.accountId}:${d.pageId ?? ""}:${d.boardId ?? ""}`} className="inline-flex items-center gap-1"><NetworkIcon platform={d.platform} />{destinationLabel(d, accounts)}</span>)}</p>
-                      : <p className="text-destructive">No accounts are set for this business yet. Choose them under Accounts, then import.</p>}
+                      : <p className="text-destructive">No accounts are set for this {businessWord()} yet. Choose them under Accounts, then import.</p>}
                   </div>
                   <p className="text-sm" data-testid="text-import-summary">
                     <span className="font-medium">{p.valid} row{p.valid === 1 ? "" : "s"} ready.</span>{p.invalid > 0 && <span className="text-destructive"> {p.invalid} with a problem — {p.invalid === 1 ? "it" : "they"} will be skipped.</span>}

@@ -12,6 +12,7 @@ import { GooglePill, GoogleSectionHeader } from "@/components/google";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NetworkIcon, networkName } from "@/components/social-week";
 import { socialHref } from "@/components/social-tool/nav";
+import { businessWord } from "@/lib/site";
 import { socialLimits } from "@shared/social";
 
 const selectClass = "h-10 w-full rounded-full border border-input bg-background px-4 text-sm";
@@ -93,7 +94,7 @@ export function SocialLogs({ businessId, all }: { businessId: number | null; all
           <div className="overflow-x-auto">
             <table className="g-table" data-testid="table-social-logs">
               <thead>
-                <tr><th>Time</th><th>Status</th><th>Action</th><th>Account</th>{all && <th>Business</th>}<th>Detail</th><th><span className="sr-only">Post</span></th></tr>
+                <tr><th>Time</th><th>Status</th><th>Action</th><th>Account</th>{all && <th>{businessWord("one", true)}</th>}<th>Detail</th><th><span className="sr-only">Post</span></th></tr>
               </thead>
               <tbody>
                 {lines.map((l) => {

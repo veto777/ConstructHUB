@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { useUrlParam } from "@/hooks/use-url-param";
 import { NetworkIcon } from "@/components/social-week";
-import { isSocialSite } from "@/lib/site";
+import { businessWord } from "@/lib/site";
 
 const LABEL: Record<string, string> = { facebook: "Facebook", instagram: "Instagram", instagram_direct: "Instagram (no Facebook Page)", linkedin: "LinkedIn", tiktok: "TikTok", youtube: "YouTube", pinterest: "Pinterest", threads: "Threads", x: "X", twitter: "X", bluesky: "Bluesky", reddit: "Reddit", mastodon: "Mastodon", tumblr: "Tumblr" };
 const NOTE: Record<string, string> = {
@@ -119,7 +119,7 @@ export function SocialConnect({ businessId, networks, accounts, connected, via =
   });
   const reread = useMutation({
     mutationFn: async () => (await apiRequest("POST", `${api}/refresh${scope}`)).json() as Promise<{ accounts: Account[] }>,
-    onSuccess: (d, _v) => { refresh(); if (justConnected) toast({ title: `${LABEL[justConnected] ?? justConnected} connected`, description: `${d.accounts.length} account${d.accounts.length === 1 ? "" : "s"} connected for this business.` }); setJustConnected(null); },
+    onSuccess: (d, _v) => { refresh(); if (justConnected) toast({ title: `${LABEL[justConnected] ?? justConnected} connected`, description: `${d.accounts.length} account${d.accounts.length === 1 ? "" : "s"} connected for this ${businessWord()}.` }); setJustConnected(null); },
     onError: (e) => { setJustConnected(null); toast({ title: "Couldn't read your accounts", description: apiErrorMessage(e), variant: "destructive" }); },
   });
   // Back from a network's sign-in: read the accounts again once.
@@ -134,7 +134,7 @@ export function SocialConnect({ businessId, networks, accounts, connected, via =
   });
   const finalize = useMutation({
     mutationFn: async () => (await apiRequest("POST", `${api}/pending/${encodeURIComponent(token!)}/finalize${scope}`, { pageIds: [...picked] })).json() as Promise<{ accounts: Account[] }>,
-    onSuccess: (d) => { refresh(); setJustConnected(null); toast({ title: "Pages connected", description: `${d.accounts.length} account${d.accounts.length === 1 ? "" : "s"} connected for this business.` }); window.location.reload(); },
+    onSuccess: (d) => { refresh(); setJustConnected(null); toast({ title: "Pages connected", description: `${d.accounts.length} account${d.accounts.length === 1 ? "" : "s"} connected for this ${businessWord()}.` }); window.location.reload(); },
     onError: (e) => toast({ title: "Couldn't connect those pages", description: apiErrorMessage(e), variant: "destructive" }),
   });
   const disconnect = useMutation({
@@ -149,7 +149,7 @@ export function SocialConnect({ businessId, networks, accounts, connected, via =
     <section data-testid="social-connect">
       <GoogleSectionHeader
         title="Connected accounts"
-        description={`Connect this ${isSocialSite() ? "brand" : "business"}'s social accounts once. ConstructHUB posts for you — there's nothing to buy or set up elsewhere.`}
+        description={`Connect this ${businessWord()}'s social accounts once. ConstructHUB posts for you — there's nothing to buy or set up elsewhere.`}
         actions={<span className={accounts.length ? "g-open text-sm" : "g-text-2 text-sm"}>{accounts.length ? `${accounts.length} connected` : "Not connected"}</span>}
       />
       {token && (
@@ -175,7 +175,7 @@ export function SocialConnect({ businessId, networks, accounts, connected, via =
       )}
       {bluesky && via === "native" && (
         <BlueskyForm api={api} scope={scope} mode={blueskyAuth}
-          onDone={(name) => { setBluesky(false); refresh(); toast({ title: "Bluesky connected", description: `${name} is connected for this business.` }); }}
+          onDone={(name) => { setBluesky(false); refresh(); toast({ title: "Bluesky connected", description: `${name} is connected for this ${businessWord()}.` }); }}
           onCancel={() => setBluesky(false)} />
       )}
       {mastodon && via === "native" && <MastodonForm api={api} scope={scope} onCancel={() => setMastodon(false)} />}

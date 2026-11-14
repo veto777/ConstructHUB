@@ -59,7 +59,7 @@ export async function userLock<T>(
 export async function ownedBusiness(userId: number, businessId: number | null) {
   if (businessId === null) return;
   const { rows: [business] } = await pool.query("SELECT * FROM business_locations WHERE user_id=$1 AND id=$2", [userId, businessId]);
-  if (!business) throw new SocialError("Business not found", 404);
+  if (!business) throw new SocialError("Not found — it may have been removed", 404);
   return business;
 }
 export async function connection(userId: number, make = clientFactory, businessId: number | null = null) {
@@ -88,7 +88,7 @@ export async function validateDestinations(
     const { rows: [config] } = await pool.query("SELECT destinations,connection_hash FROM social_business_config WHERE user_id=$1 AND business_id=$2", [userId, businessId]);
     const { client } = await connection(userId, make, businessId);
     if (!config || config.connection_hash !== client.hash || destinations.some(d => !config.destinations.some((m: Destination) => destinationKey(m) === destinationKey(d))))
-      throw new SocialError("Map these accounts/pages to this business first", 409);
+      throw new SocialError("Map these accounts/pages under Accounts first", 409);
   }
   for (const d of destinations) {
     const a = accounts.find(

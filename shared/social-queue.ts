@@ -118,5 +118,5 @@ export function queueProblem(schedule: QueueSchedule | null | undefined, destina
   if (!all.some((s) => destinations.every((d) => slotTakes(s, d.platform)))) return "No time in your posting schedule takes all of these accounts. Add a time for every network, or schedule this post yourself.";
   return null;
 }
-export const NO_SCHEDULE = "This business has no posting schedule yet. Add your posting times in Calendar first.";
+export const NO_SCHEDULE = "No posting schedule yet — add your posting times in Calendar first.";
 export const QUEUE_FULL = `Every time in your posting schedule is taken for the next ${QUEUE_LOOKAHEAD_DAYS} days. Add more times in Calendar, or schedule this post yourself.`;

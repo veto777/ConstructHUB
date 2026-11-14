@@ -15,7 +15,7 @@ const one = (v: unknown) => (typeof v === "string" ? v : undefined);
 const zone = z.string().max(80).refine((v) => { try { new Intl.DateTimeFormat("en", { timeZone: v }); return true; } catch { return false; } }).catch("UTC");
 
 export function registerSuiteRoutes(route: Route, publicPost: (post: any) => any) {
-  const business = (businessId: number | null) => { if (!businessId) throw new SocialError("Choose a business"); return businessId; };
+  const business = (businessId: number | null) => { if (!businessId) throw new SocialError("Choose one to work on first"); return businessId; };
   // Calendar → Posting schedule: the weekly times, the slots of the days asked for, and the next free ones.
   route("get", "/queue", async (req, res, id, businessId) => {
     const q = z.object({ from: z.string().datetime({ offset: true }).optional(), days: z.coerce.number().int().min(1).max(60).default(7) }).parse({ from: one(req.query.from), days: one(req.query.days) });

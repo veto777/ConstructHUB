@@ -26,6 +26,7 @@ import { networkName } from "@/components/social-week";
 import { socialLimits, publicMediaUrl, type Destination } from "@shared/social";
 import { xSplitText, xWeightedLength } from "@shared/social-x";
 import { PLANS, planForModule } from "@shared/plans";
+import { businessWord } from "@/lib/site";
 import { PenLine, Undo2 } from "lucide-react";
 
 const selectClass = "h-10 w-full rounded-full border border-input bg-background px-4 text-sm";
@@ -107,7 +108,7 @@ function BrandVoiceDialog({ businessId, open, onOpenChange, state }: { businessI
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl" data-testid="dialog-brand-voice">
         <DialogHeader>
           <DialogTitle>About this brand</DialogTitle>
-          <DialogDescription>Posts written for this business follow what you put here. Everything is optional; fill in what helps.</DialogDescription>
+          <DialogDescription>Posts written for this {businessWord()} follow what you put here. Everything is optional; fill in what helps.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
           <label className="block space-y-1.5">
@@ -298,7 +299,7 @@ export function WriteForMe({ businessId, enabled, destinations, hasText, mediaUr
           </div>
           {start !== "notes" && !destinations.length && <p className="text-sm text-muted-foreground">Tick the accounts to post to above, and the drafts are made for them.</p>}
           {start !== "notes" && destinations.length > 0 && <p className="text-xs text-muted-foreground">Drafts are saved for the accounts ticked above. Nothing is posted until you approve it.</p>}
-          {left !== null && <p className="text-xs text-muted-foreground" data-testid="text-write-allowance">{left} of {voice.data!.today.limit} uses left today for this business. Each button press counts as one.</p>}
+          {left !== null && <p className="text-xs text-muted-foreground" data-testid="text-write-allowance">{left} of {voice.data!.today.limit} uses left today for this {businessWord()}. Each button press counts as one.</p>}
           {problem && <Notice tone="danger" testId="alert-write-problem">{problem}</Notice>}
           {done && (
             <Notice tone={done.drafts ? "success" : "warning"} testId="notice-write-drafts" action={done.drafts ? <GooglePill size="sm" label="Open drafts" href={draftsHref} /> : undefined}>

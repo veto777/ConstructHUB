@@ -81,7 +81,7 @@ const settingsMessages: Record<string, string> = {
   aiDailyBudget: "Daily AI budget must be a whole number from 0 to 20.",
   timezone: "Enter a valid timezone, for example America/New_York.",
   mix: "Choose at least one content type.",
-  instructions: "Business instructions must be 4,000 characters or fewer.",
+  instructions: `${businessWord("one", true)} instructions must be 4,000 characters or fewer.`,
   examples: "Writing examples must be 4,000 characters or fewer.",
   destinations: "Choose valid accounts and pages (up to 20).",
 };
@@ -482,7 +482,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
     navigate(socialHref("compose", business));
   }
   async function duplicate(p: any) {
-    if (!p.business_id) { toast({ title: "Can’t duplicate this post", description: "It isn’t assigned to a business, and posts are written for one business.", variant: "destructive" }); return; }
+    if (!p.business_id) { toast({ title: "Can’t duplicate this post", description: `It isn’t assigned to a ${businessWord()}, and posts are written for one ${businessWord()}.`, variant: "destructive" }); return; }
     const business = String(p.business_id);
     const inProgress = business === businessKey ? { text, submission } : loadComposerDraft(accountId, business);
     if (inProgress?.submission) { toast({ title: "Finish the post in New post first", description: "A submission there is still awaiting confirmation. Retry it, then duplicate.", variant: "destructive" }); return; }
@@ -676,7 +676,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
   // Nothing loaded (e.g. a stale or foreign ?business=): say why instead of an empty workbench.
   if (error && !data) return (
     <Notice tone="danger" testId="alert-social-load" action={<GooglePill size="sm" label="Retry" onClick={() => void refreshSocial()} />}>
-      Could not load Social Media: {apiErrorMessage(error)}. Choose another business above, or refresh the page.
+      Could not load Social Media: {apiErrorMessage(error)}. Choose another {businessWord()} above, or refresh the page.
     </Notice>
   );
   if (isLoading && !data) return (
@@ -691,7 +691,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
     <div className="space-y-5 sm:space-y-6">
       {!all && (
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="g-header__title">{data?.business?.business_name || "Business workspace"}</h2>
+          <h2 className="g-header__title">{data?.business?.business_name || `${businessWord("one", true)} workspace`}</h2>
           {isLoading && <span className="text-sm g-text-2">Loading…</span>}
         </div>
       )}
@@ -778,9 +778,9 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
               ) : (
                 !accounts.length && (
                   <p className="text-sm text-muted-foreground">
-                    No social accounts are available for this business.
+                    No social accounts are available for this {businessWord()}.
                     Connect accounts through ConstructHUB under Accounts, then add them
-                    under Map accounts and pages to this business.
+                    under Map accounts and pages to this {businessWord()}.
                   </p>
                 )
               )}
@@ -938,7 +938,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                 rows={5}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                placeholder="Share an update from your business…"
+                placeholder={`Share an update from your ${businessWord()}…`}
               />
             </label>
             <TextActions businessId={businessId} enabled={canWrite} text={text} onText={setText} />
@@ -972,12 +972,12 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
             </label>
             <div className="g-search sm:max-w-md" role="search">
               <Search aria-hidden="true" />
-              <input type="search" aria-label="Search business photos" value={mediaSearch} onChange={e => { setMediaSearch(e.target.value); setMediaOffset(0); }} placeholder="Search synced business photos" />
+              <input type="search" aria-label={`Search ${businessWord()} photos`} value={mediaSearch} onChange={e => { setMediaSearch(e.target.value); setMediaOffset(0); }} placeholder={`Search synced ${businessWord()} photos`} />
             </div>
             <Pager offset={mediaOffset} setOffset={setMediaOffset} more={media.length === 25} label="photos" />
             {mediaQuery.isError && (
               <Notice tone="danger" testId="alert-social-media" action={<GooglePill size="sm" label="Retry" onClick={() => void mediaQuery.refetch()} />}>
-                Could not load your synced business photos: {apiErrorMessage(mediaQuery.error)}
+                Could not load your synced {businessWord()} photos: {apiErrorMessage(mediaQuery.error)}
               </Notice>
             )}
             <div className="grid gap-3 sm:grid-cols-2">
@@ -1002,7 +1002,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                     }}
                   >
                     <option value="">
-                      {mediaQuery.isError ? "Photos unavailable" : media.length ? "Attach a saved photo" : mediaSearch ? "No synced photo matches" : "No synced business photos yet"}
+                      {mediaQuery.isError ? "Photos unavailable" : media.length ? "Attach a saved photo" : mediaSearch ? "No synced photo matches" : `No synced ${businessWord()} photos yet`}
                     </option>
                     {media.map((p) => (
                       <option key={p.id} value={p.url}>
@@ -1012,7 +1012,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                   </select>
                 )}
                 {!mediaQuery.isLoading && !mediaQuery.isError && !media.length && !mediaSearch && (
-                  <span className="block text-xs text-muted-foreground">Photos sync from the business's linked Google profile; upload below or paste a public link instead.</span>
+                  <span className="block text-xs text-muted-foreground">{`Photos sync from the ${businessWord()}’s linked Google profile; upload below or paste a public link instead.`}</span>
                 )}
               </label>
               <label className="block space-y-1.5">
@@ -1198,7 +1198,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                 <AlertDialogHeader>
                   <AlertDialogTitle>Replace the post you are writing?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    New post already has text in it for this business. Duplicating replaces that text, its media and its chosen accounts with a copy of this post.
+                    New post already has text in it for this {businessWord()}. Duplicating replaces that text, its media and its chosen accounts with a copy of this post.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -1212,7 +1212,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                 <AlertDialogHeader>
                   <AlertDialogTitle>Cancel {selectedPosts.length} selected posts?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    This cancels drafts and queued posts across {businessCounts.size} {businessCounts.size === 1 ? "business" : "businesses"}: {businessSummary}.
+                    This cancels drafts and queued posts across {businessCounts.size} {businessWord(businessCounts.size === 1 ? "one" : "many")}: {businessSummary}.
                     Queued posts won&rsquo;t be published and drafts leave the queue. Anything already submitted to a platform can&rsquo;t be cancelled and stays as it is, with its error shown below. This can&rsquo;t be undone.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
@@ -1332,12 +1332,12 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                 </div>
               </fieldset>
               <label className="block space-y-1.5">
-                <span className="text-sm font-medium">Business instructions</span>
+                <span className="text-sm font-medium">{businessWord("one", true)} instructions</span>
                 <Textarea
-                  aria-label="Business instructions"
+                  aria-label={`${businessWord("one", true)} instructions`}
                   value={current.instructions}
                   onChange={(e) => update("instructions", e.target.value)}
-                  placeholder="Tone, topics and factual business context"
+                  placeholder={`Tone, topics and factual ${businessWord()} context`}
                 />
               </label>
               <label className="block space-y-1.5">
@@ -1728,7 +1728,7 @@ function PostRow({
         {more && (
           <GooglePill
             disabled={pending || !p.business_id}
-            title={p.business_id ? "Open a copy of this post in New post" : "This post isn’t assigned to a business"}
+            title={p.business_id ? "Open a copy of this post in New post" : `This post isn’t assigned to a ${businessWord()}`}
             onClick={more.duplicate}
             label="Duplicate"
             testId={`button-post-duplicate-${p.id}`}
@@ -1814,7 +1814,7 @@ function OpenOneBusiness({ view }: { view: SocialView }) {
   return (
     <span className="flex flex-wrap items-center gap-2">
       {items.map((b) => <GooglePill key={b.id} size="sm" label={`Open ${b.business_name}${b.city ? ` · ${b.city}` : ""}`} onClick={() => navigate(socialHref(view, String(b.id)))} testId={`button-open-business-${b.id}`} />)}
-      {total > items.length && <GooglePill size="sm" variant="outline" label={`All ${total} businesses…`} onClick={() => navigate(socialHref(view, null, { pick: "1" }))} />}
+      {total > items.length && <GooglePill size="sm" variant="outline" label={`All ${total} ${businessWord("many")}…`} onClick={() => navigate(socialHref(view, null, { pick: "1" }))} />}
     </span>
   );
 }

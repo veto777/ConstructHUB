@@ -19,7 +19,7 @@ import { WebhookPlanRequired, createEndpoint, deleteEndpoint, installWebhookEmit
 type Handler = (req: Request, res: Response, id: number, businessId: number | null) => Promise<any>;
 export type SocialRoute = (method: "get" | "post" | "put" | "delete", path: string, fn: Handler, extra?: readonly ((req: Request, res: Response, next: (err?: any) => void) => void)[]) => void;
 
-const business = (businessId: number | null): number => { if (!businessId) throw new SocialError("Choose a business"); return businessId; };
+const business = (businessId: number | null): number => { if (!businessId) throw new SocialError("Choose one to work on first"); return businessId; };
 /** Webhooks need what the public API needs: a plan without API access gets the same 402 the API keys page gives. */
 const withApiAccess = (fn: Handler): Handler => async (req, res, id, businessId) => {
   try { await fn(req, res, id, businessId); }

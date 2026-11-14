@@ -23,6 +23,7 @@ import { useToast } from "@/hooks/use-toast";
 import { refreshSocial } from "@/components/social-agency";
 import { NetworkIcon, networkName } from "@/components/social-week";
 import { socialHref } from "@/components/social-tool/nav";
+import { businessWord } from "@/lib/site";
 import { QUEUE_PRESETS, WEEKDAYS, emptySchedule, queueScheduleSchema, slotCount, type QueueSchedule, type QueueSlot } from "@shared/social-queue";
 
 const selectClass = "h-10 w-full rounded-full border border-input bg-background px-4 text-sm";
@@ -171,7 +172,7 @@ export function MovePostDialog({ post, onClose }: { post: any | null; onClose: (
               <div className="flex flex-wrap gap-2">
                 {free.map((s) => <GooglePill key={`${s.at}-${s.time}`} size="sm" label={whenLabel(s.at)} disabled={move.isPending} onClick={() => move.mutate(s.at)} testId={`button-move-slot-${s.at}`} />)}
               </div>
-            ) : <p className="text-sm g-text-2">{queue.data?.schedule && slotCount(queue.data.schedule) ? "No free time in the next three weeks." : "This business has no posting schedule yet. Add your times under Posting schedule on this page."}</p>}
+            ) : <p className="text-sm g-text-2">{queue.data?.schedule && slotCount(queue.data.schedule) ? "No free time in the next three weeks." : `This ${businessWord()} has no posting schedule yet. Add your times under Posting schedule on this page.`}</p>}
           </div>
           <label className="block space-y-1.5">
             <span className="text-sm font-medium">Or another time (your browser&rsquo;s local time)</span>

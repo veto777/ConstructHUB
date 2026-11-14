@@ -27,6 +27,7 @@ import { SiteConnectionGuide } from "./site-connection-guide";
 import { PROGRESS_NOTE, progressLabel, useChecklist } from "@/components/guides/progress";
 import { LEGACY_ANCHORS, LIBRARY, TOPICS, WALKTHROUGHS, matchesQuery, type Topic, type Walkthrough } from "@/components/guides/library";
 import { accessLabel } from "@/components/guides/access-label";
+import { suiteWords } from "@/lib/site";
 import type { CourseAccess } from "@/components/master-class/access";
 
 const TOPIC_KEYS = new Set<string>(TOPICS.map((t) => t.key));
@@ -36,6 +37,8 @@ function WalkthroughCard({ w }: { w: Walkthrough }) {
   const list = useChecklist(`guide:${w.id}`);
   const done = w.steps.filter((_, i) => list.isDone(`step-${i + 1}`)).length;
   const complete = done === w.steps.length;
+  // The Social Media walkthroughs say "brand" on the social host (lib/site.ts suiteWords); other topics are main-site tools.
+  const wording = (s: string) => (w.topic === "social" ? suiteWords(s) : s);
   return (
     <Section id={`guide-${w.id}`} title={w.title} className={cn("scroll-mt-6", complete && "border-primary/40")} testId={`guide-${w.id}`}
       description={<>{progressLabel(done, w.steps.length)}{complete ? " — all done" : ""} · {PROGRESS_NOTE}</>}
@@ -54,7 +57,7 @@ function WalkthroughCard({ w }: { w: Walkthrough }) {
                 <Checkbox id={boxId} checked={isDone} onCheckedChange={(v) => list.toggle(id, v === true)} aria-label={`Mark step ${i + 1} of ${w.title} done`} data-testid={`checkbox-guide-${w.id}-${i + 1}`} />
               </label>
               <span className="w-5 shrink-0 pt-0.5 text-xs tabular-nums text-muted-foreground">{i + 1}.</span>
-              <span className={cn("min-w-0 [overflow-wrap:anywhere]", isDone && "text-muted-foreground")}>{step}</span>
+              <span className={cn("min-w-0 [overflow-wrap:anywhere]", isDone && "text-muted-foreground")}>{wording(step)}</span>
             </li>
           );
         })}
@@ -131,7 +134,7 @@ export function GuidesContent({ embedded }: { embedded?: boolean }) {
                   <h3 className="text-sm font-semibold">{e.title}</h3>
                   {e.count && <span className="text-xs text-muted-foreground">{e.count}</span>}
                 </div>
-                <p className="g-text-2 flex-1 text-sm">{e.body}</p>
+                <p className="g-text-2 flex-1 text-sm">{e.topic === "social" ? suiteWords(e.body) : e.body}</p>
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                   <Badge variant="outline" className="whitespace-normal text-left font-normal leading-snug" data-testid={`access-${e.id}`}>{accessLabel(e.access, access, accessError)}</Badge>
                   <GooglePill size="sm" href={e.href} label={e.open} testId={`link-library-${e.id}`} />

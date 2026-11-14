@@ -102,7 +102,7 @@ export async function outstandConnectUrl(userId: number, businessId: number | nu
 export async function outstandRefresh(userId: number, businessId: number | null) {
   return userLock(userId, async () => {
     const { client, accounts: before, businessId: scope } = await connection(userId, clientFactory, businessId);
-    if (!(client instanceof OutstandClient)) throw new SocialError("This business isn't connected through ConstructHUB", 409);
+    if (!(client instanceof OutstandClient)) throw new SocialError("This one isn't connected through ConstructHUB", 409);
     const now = await client.accounts();
     const kept = new Map((before as any[]).map((a) => [a.id, a]));
     const merged = now.map((a) => ({ ...a, ...(kept.get(a.id)?.boards ? { boards: kept.get(a.id).boards } : {}) }));
@@ -142,7 +142,7 @@ export async function outstandPending(session: string) {
 export async function outstandFinalize(userId: number, businessId: number | null, session: string, pageIds: string[], req: any) {
   await ownedBusiness(userId, businessId);
   const { client, accounts } = await connection(userId, clientFactory, businessId);
-  if (!(client instanceof OutstandClient)) throw new SocialError("This business isn't connected through ConstructHUB", 409);
+  if (!(client instanceof OutstandClient)) throw new SocialError("This one isn't connected through ConstructHUB", 409);
   // Only genuinely new pages count against the cap: a ticked page already held is a reconnect. (A page id that
   // is not its account id just counts as new here — outstandRefresh settles the cap after the connect either way.)
   const held = new Set((accounts as any[]).map((a) => a.id));
@@ -322,7 +322,7 @@ export async function nativeMastodonCallback(req: any, userId: number): Promise<
 export async function nativeRefresh(userId: number, businessId: number | null) {
   return userLock(userId, async () => {
     const { client, accounts: before, businessId: scope } = await connection(userId, clientFactory, businessId);
-    if (!(client instanceof NativeClient)) throw new SocialError("This business isn't connected through ConstructHUB", 409);
+    if (!(client instanceof NativeClient)) throw new SocialError("This one isn't connected through ConstructHUB", 409);
     const now = await client.accounts();
     const kept = new Map((before as any[]).map((a) => [a.id, a]));
     // LinkedIn's Pages are found the way boards are (discoverPages), so they are carried over like them.
@@ -692,7 +692,7 @@ export async function generateDue(
     [userId,businessId],
   );
   if (!business)
-    throw new SocialError("Add a business in Locations before generating");
+    throw new SocialError("Add one before generating");
   const kind = s.mix[row.sequence % s.mix.length],
     source = await sourceFor(userId, kind, Math.floor(row.sequence / s.mix.length), businessId);
   // Reject known target/media problems before charging for text generation.

@@ -16,7 +16,7 @@ export const pageInput = z.object({
 export const businessIds = z.array(z.number().int().positive()).min(1).max(1000).refine(ids => new Set(ids).size === ids.length, "Duplicate businesses");
 export async function assertBusinesses(userId: number, ids: number[]) {
   const { rows } = await pool.query("SELECT id FROM business_locations WHERE user_id=$1 AND id=ANY($2::int[])",[userId,ids]);
-  if (rows.length !== ids.length) throw new SocialError("Business not found",404);
+  if (rows.length !== ids.length) throw new SocialError("Not found — it may have been removed",404);
 }
 export async function listBusinesses(userId: number, raw: unknown) {
   const q = pageInput.extend({ linked: z.enum(["all","linked","unlinked"]).default("all") }).parse(raw);

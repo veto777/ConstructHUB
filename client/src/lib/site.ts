@@ -148,8 +148,42 @@ export function socialSiteUrl(path = "/"): string {
   return `${window.location.protocol}//${SOCIAL_HOST_PREFIX}${prefix ? bare.slice(prefix.length) : bare}${path}`;
 }
 
+/**
+ * The Social suite's word for what an account posts for: a "brand" on ConstructHUB Social (a customer there runs
+ * any kind of business), a "business" (a Locations record) on the main site. This is the ONE helper the whole
+ * suite uses — a component never branches on the host by itself.
+ *
+ *  - `suiteTerms()` names the slots a sentence is built from (one/many, capitalized) plus where another one is
+ *    added (Brands here, Locations on the main site).
+ *  - `suiteWords()` rewrites a finished main-site sentence for the social host and returns it UNCHANGED on the
+ *    main site — for static text the components don't own (help entries, the guides). The networks' own names
+ *    ("Google Business Profile", "Google Business → Posts") and the bulk-post `{business}` variable are kept.
+ */
+export function suiteTerms() {
+  const social = isSocialSite();
+  return {
+    one: social ? "brand" : "business",
+    oneCap: social ? "Brand" : "Business",
+    many: social ? "brands" : "businesses",
+    manyCap: social ? "Brands" : "Businesses",
+    /** Where another one is added. */
+    addHref: social ? "/brands" : "/locations",
+    addLabel: social ? "Add a brand" : "Add a location",
+  };
+}
+
 /** What the Social suite calls a business: a "brand" on ConstructHUB Social (any business), a "business" on the main site. Wording only. */
 export function businessWord(form: "one" | "many" = "one", capital = false): string {
-  const word = isSocialSite() ? (form === "one" ? "brand" : "brands") : (form === "one" ? "business" : "businesses");
-  return capital ? word[0].toUpperCase() + word.slice(1) : word;
+  const t = suiteTerms();
+  return capital ? (form === "one" ? t.oneCap : t.manyCap) : form === "one" ? t.one : t.many;
+}
+
+export function suiteWords(text: string): string {
+  if (!isSocialSite()) return text;
+  // One pass, longest alternatives first: a protected phrase wins over the plain word it contains.
+  // "Locations" (the main site's page, which the social host doesn't have) reads "Brands" there.
+  return text.replace(
+    /Google Business Profile|Google Business|\{business\}|\bBusinesses\b|\bbusinesses\b|\bBusiness\b|\bbusiness\b|\bLocations\b/g,
+    (m) => m === "Businesses" ? "Brands" : m === "businesses" ? "brands" : m === "Business" ? "Brand" : m === "business" ? "brand" : m === "Locations" ? "Brands" : m,
+  );
 }

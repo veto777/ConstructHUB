@@ -30,7 +30,7 @@ export async function ensureSocialSchema() {
     CREATE INDEX IF NOT EXISTS social_sources_business ON social_sources(user_id,business_id,created_at DESC,id);
     -- An old global automatic setting cannot be safely assigned to an arbitrary business.
     UPDATE social_settings SET settings=jsonb_set(settings,'{enabled}','false'),
-      last_error='Choose a business and configure its auto mode in Social Media'
+      last_error='Choose one and configure its auto mode in Social Media'
       WHERE business_id IS NULL AND settings->>'enabled'='true';
     UPDATE social_posts SET state='draft' WHERE business_id IS NULL AND auto_generated AND approved_at IS NULL AND state='queued';
     CREATE TABLE IF NOT EXISTS social_business_config (

@@ -62,14 +62,14 @@ const fieldMessages: Record<string, string> = {
   period: "Choose a cadence period of day or week.",
   mode: "Choose a publishing mode.",
   mix: "Choose at least one content type.",
-  instructions: "Business instructions must be 4,000 characters or fewer.",
+  instructions: "The instructions must be 4,000 characters or fewer.",
   examples: "Writing examples must be 4,000 characters or fewer.",
   timezone: "Enter a valid timezone, for example America/New_York.",
   blackoutStart: "Blackout start must be an hour from 0 to 23.",
   blackoutEnd: "Blackout end must be an hour from 0 to 23.",
   aiDailyBudget: "Daily AI budget must be a whole number from 0 to 20.",
   kind: "Choose a source type.",
-  businessIds: "Choose between 1 and 1,000 different businesses.",
+  businessIds: "Choose between 1 and 1,000 different ones.",
   handle: "Enter the Bluesky handle, like yourbusiness.bsky.social.",
   appPassword: "Enter a Bluesky app password (four groups of four characters) from bsky.app/settings/app-passwords.",
 };
@@ -189,7 +189,7 @@ export function registerSocialRoutes(
     res.json({items:rows,hasMore:rows.length===q.limit});
   });
   route("put", "/mapping", async(req,res,id,businessId)=>{
-    if(!businessId)throw new SocialError("Choose a business");
+    if(!businessId)throw new SocialError("Choose one to work on first");
     res.json(await saveMapping(id,businessId,req.body));
   });
   route("get", "/accounts", async(req,res,id,businessId)=>{
@@ -340,7 +340,7 @@ export function registerSocialRoutes(
   const direct = async (req: Request, id: number, businessId: number | null): Promise<NativeClient> => {
     if (!nativeNetworksFor(req.user).length) throw new SocialError("Not found", 404);
     const { client } = await connection(id, make, businessId);
-    if (!(client instanceof NativeClient)) throw new SocialError("This business isn't connected through ConstructHUB", 409);
+    if (!(client instanceof NativeClient)) throw new SocialError("This one isn't connected through ConstructHUB", 409);
     return client;
   };
   /** The ConstructHUB post (this user, this business) and the submission it was published as. */
@@ -459,7 +459,7 @@ export function registerSocialRoutes(
   // The compose tab's "Post now" / "Schedule post" / "Save draft" buttons: creates the queued or draft
   // social posts for the chosen destinations.
   route("post", "/posts", async (req, res, id, businessId) => {
-    if(!businessId)throw new SocialError("Choose a business");
+    if(!businessId)throw new SocialError("Choose one to work on first");
     res.status(201).json({ posts: (await createPosts(id, req.body, businessId)).map(publicPost) });
   });
   route("post", "/posts/bulk-action", async(req,res,id,businessId)=>{
@@ -509,11 +509,11 @@ export function registerSocialRoutes(
   // Auto-posts settings (the schedule the worker publishes on) and on-demand AI
   // generation are the autoPosts module on top of the social tool.
   route("put", "/settings", async (req, res, id, businessId) => {
-    if(!businessId)throw new SocialError("Choose a business");
+    if(!businessId)throw new SocialError("Choose one to work on first");
     res.json(await saveSettings(id, req.body, businessId));
   }, [requireModule("autoPosts")]);
   route("post", "/generate", async(req,res,id,businessId)=>{
-    if(!businessId)throw new SocialError("Choose a business");
+    if(!businessId)throw new SocialError("Choose one to work on first");
     res.status(202).json(await enqueueBulk(id,{requestId:z.string().uuid().parse(req.body?.requestId),businessIds:[businessId],kind:'generate'}));
   }, [requireModule("autoPosts")]);
   route("get", "/media", async(req,res,id,businessId)=>{
@@ -548,7 +548,7 @@ export function registerSocialRoutes(
     res.json({ publicUrl: publicMediaUrl.parse(await client.confirmUpload(opaqueId.parse(req.params.uploadId))) });
   });
   route("post", "/sources/sync-gbp", async(req,res,id,businessId)=>{
-    if(!businessId)throw new SocialError("Choose a business");
+    if(!businessId)throw new SocialError("Choose one to work on first");
     res.status(202).json(await requestSync(id,businessId));
   });
   route("get", "/sources", async(req,res,id,businessId)=>{

@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { NetworkBadge, networkName } from "@/components/social-week";
+import { businessWord } from "@/lib/site";
 
 type AccountStats = {
   accountId: string; platform: string; name: string; days: number;
@@ -185,7 +186,7 @@ export function PostComments({ base, scope, postId, onOwnComment }: { base: stri
       {first?.note && <p className="text-sm g-text-2">{first.note}</p>}
       {!first?.note && (
         <div className="space-y-2 border-b pb-3">
-          <Textarea aria-label="Write a comment" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Comment on this post as your business…" data-testid={`input-add-comment-${postId}`} />
+          <Textarea aria-label="Write a comment" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={`Comment on this post as your ${businessWord()}…`} data-testid={`input-add-comment-${postId}`} />
           <GooglePill size="sm" variant="solid" label="Post comment" disabled={act.isPending || !draft.trim()} onClick={send} testId={`button-add-comment-${postId}`} />
         </div>
       )}
@@ -217,7 +218,7 @@ function CommentRow({ c, busy, act, depth = 0 }: { c: Comment; busy: boolean; ac
       </div>
       {replying && (
         <div className="mt-2 space-y-2">
-          <Textarea aria-label={`Reply to ${c.author}`} value={text} onChange={(e) => setText(e.target.value)} placeholder="Write a reply as your business…" />
+          <Textarea aria-label={`Reply to ${c.author}`} value={text} onChange={(e) => setText(e.target.value)} placeholder={`Write a reply as your ${businessWord()}…`} />
           <GooglePill size="sm" variant="solid" label="Post reply" disabled={busy || !text.trim()} onClick={() => { act({ kind: "reply", id: c.id, message: text }); setText(""); setReplying(false); }} testId={`button-send-reply-${c.id}`} />
         </div>
       )}

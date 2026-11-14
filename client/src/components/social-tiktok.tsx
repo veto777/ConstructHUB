@@ -17,6 +17,7 @@ import { apiErrorMessage, apiRequest } from "@/lib/queryClient";
 import { Switch } from "@/components/ui/switch";
 import { GooglePill } from "@/components/google";
 import type { Destination } from "@shared/social";
+import { businessWord } from "@/lib/site";
 
 const selectClass = "h-10 w-full rounded-full border border-input bg-background px-4 text-sm";
 
@@ -207,7 +208,7 @@ export function TikTokPanel({ accountId, accountName, d, media, native, business
               <div className="space-y-2 pl-1">
                 <label className="flex items-start gap-1.5 text-sm">
                   <input type="checkbox" className="mt-1" data-testid="tiktok-your-brand" checked={!!d.isYourBrand} onChange={(e) => onChange({ isYourBrand: e.target.checked })} />
-                  <span><span className="font-medium">Your brand</span><span className="block text-xs text-muted-foreground">You are promoting yourself or your own business.</span></span>
+                  <span><span className="font-medium">Your brand</span><span className="block text-xs text-muted-foreground">You are promoting yourself or your own {businessWord()}.</span></span>
                 </label>
                 <label className="flex items-start gap-1.5 text-sm">
                   <input type="checkbox" className="mt-1" data-testid="tiktok-branded-content" checked={!!d.isBrandedContent}
