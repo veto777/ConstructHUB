@@ -51,6 +51,9 @@ import {
   syncCallAssistantSubscription,
 } from "./voice/subscription";
 import {
+  registerSocialBillingRoutes, isSocialSubscription, isSocialCheckoutSession, applySocialSubscription, endSocialSubscription,
+} from "./social/billing";
+import {
   registerAlacarteBillingRoutes, isAlacarteSubscription, isAlacarteCheckoutSession, applyAlacarteSubscription, endAlacarteSubscription,
   reconcileAlacartePricing,
 } from "./billing/alacarte";
@@ -299,6 +302,13 @@ export function registerStripeRoutes(app: Express) {
     sendStripeError,
   });
 
+  // And ConstructHUB Social (shared/social-plans.ts): the social suite as its own product, on its own subscription.
+  registerSocialBillingRoutes(app, {
+    getOrCreateCustomer: (userId, email) => getOrCreateCustomer(userId, email),
+    sendStripeError,
+    recentAuthOk,
+  });
+
   app.get("/api/stripe/plans", (_req: Request, res: Response) => {
     res.json(priceBook());
   });
@@ -354,7 +364,7 @@ export function registerStripeRoutes(app: Express) {
           // (server/crm/billing.ts, server/voice/subscription.ts): neither is "the plan" nor a
           // reason to withhold the platform trial.
           const all = await stripe.subscriptions.list({ customer: customerId, status: "all", limit: 20 });
-          const history = { data: all.data.filter((s) => !isCrmSubscription(s) && !isCallAssistantSubscription(s) && !isAlacarteSubscription(s)) };
+          const history = { data: all.data.filter((s) => !isCrmSubscription(s) && !isCallAssistantSubscription(s) && !isAlacarteSubscription(s) && !isSocialSubscription(s)) };
           const live = history.data.find((s) => LIVE_STATUSES.has(s.status));
           if (live) {
             // Record it (as the webhook will), so the account gets what it pays
@@ -854,6 +864,11 @@ export function registerStripeRoutes(app: Express) {
             // An à la carte item is its own subscription, recorded in alacarte_subscriptions, never on the platform row.
             await applyAlacarteSubscription(await stripe.subscriptions.retrieve(session.subscription as string), userId);
             sendBillingEmail = false;
+          } else if (userId && session.subscription && isSocialCheckoutSession(session)) {
+            // ConstructHUB Social is a separate product: its subscription is recorded in social_subscriptions, never on
+            // the platform row. The plan is read from the subscription's own items, not from the session's metadata.
+            await applySocialSubscription(await stripe.subscriptions.retrieve(session.subscription as string), userId);
+            sendBillingEmail = false;
           } else if (userId && session.subscription) {
             // Plan, interval, add-ons and Agency locations are read from the
             // subscription's items (prices we created), not from metadata.
@@ -940,6 +955,7 @@ export function registerStripeRoutes(app: Express) {
           const sub = event.data.object as Stripe.Subscription;
           if (isCallAssistantSubscription(sub)) { sendBillingEmail = false; break; }
           if (isAlacarteSubscription(sub)) { sendBillingEmail = false; break; }
+          if (isSocialSubscription(sub)) { sendBillingEmail = false; break; }
           if (isCrmSubscription(sub)) {
             // The CRM is a separate product with its own trial (CRM_TRIAL_DAYS): the platform bus event is not
             // emitted for it, but the customer still gets the trial-ending notice below (billing-emails.ts names
@@ -963,6 +979,12 @@ export function registerStripeRoutes(app: Express) {
             sendBillingEmail = false;
             // A CRM plan starting or ending changes the à la carte tier (at the next renewal).
             await reconcileAlacartePricing(eventUserId);
+            break;
+          }
+          if (isSocialSubscription(payload)) {
+            // ConstructHUB Social's own subscription, as Stripe has it NOW.
+            eventUserId = await applySocialSubscription(await stripe.subscriptions.retrieve(payload.id));
+            sendBillingEmail = false;
             break;
           }
           if (isAlacarteSubscription(payload)) {
@@ -1028,6 +1050,11 @@ export function registerStripeRoutes(app: Express) {
             eventUserId = await endCrmSubscription(sub);
             sendBillingEmail = false;
             await reconcileAlacartePricing(eventUserId);
+            break;
+          }
+          if (isSocialSubscription(sub)) {
+            eventUserId = await endSocialSubscription(sub);
+            sendBillingEmail = false;
             break;
           }
           if (isAlacarteSubscription(sub)) {

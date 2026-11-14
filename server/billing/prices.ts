@@ -25,6 +25,7 @@ import {
   CRM_PLANS, CRM_ADDONS, CRM_EXTRA_SEAT_MONTHLY_CENTS, CRM_EXTRA_SEAT_ANNUAL_CENTS, crmPlanPriceCents, crmAddonPriceCents, isCrmPlanKey,
   type CrmPlanKey, type CrmAddonKey,
 } from "@shared/crm-plans";
+import { SOCIAL_PLANS, SOCIAL_PRODUCT_NAME, isSocialPlanKey, socialPlanPriceCents, type SocialPlanKey } from "@shared/social-plans";
 import { ALACARTE, alacartePriceCents, isAlacarteKey, isAlacarteTier, type AlacarteKey, type AlacarteTier } from "@shared/alacarte";
 
 const PREFIX = "chub_v1";
@@ -40,7 +41,9 @@ export type PriceRole =
   // A yes/no add-on on the CRM subscription (shared/crm-plans.ts CRM_ADDONS).
   | { kind: "crm_addon"; key: CrmAddonKey; interval: BillingInterval }
   // One tool sold à la carte, on its own subscription, at the standalone or the add-on tier (shared/alacarte.ts).
-  | { kind: "alacarte"; key: AlacarteKey; tier: AlacarteTier; interval: BillingInterval };
+  | { kind: "alacarte"; key: AlacarteKey; tier: AlacarteTier; interval: BillingInterval }
+  // ConstructHUB Social — the social suite as its own product, on its own subscription (shared/social-plans.ts).
+  | { kind: "social_plan"; key: SocialPlanKey; interval: BillingInterval };
 
 export type PriceSpec = {
   lookupKey: string;
@@ -206,6 +209,21 @@ export function alacartePriceSpec(key: AlacarteKey, tier: AlacarteTier, interval
   };
 }
 
+/** A ConstructHUB Social plan (shared/social-plans.ts), billed monthly: `<prefix>_socialplan_<key>_month_<cents>`. */
+export function socialPlanPriceSpec(plan: SocialPlanKey): PriceSpec {
+  const cents = socialPlanPriceCents(plan);
+  return {
+    lookupKey: `${PREFIX}_socialplan_${plan}_month_${cents}`,
+    role: { kind: "social_plan", key: plan, interval: "month" },
+    params: {
+      currency: "usd",
+      unit_amount: cents,
+      recurring: { interval: "month" },
+      product_data: { name: `${SOCIAL_PRODUCT_NAME} ${SOCIAL_PLANS[plan].name}` },
+    },
+  };
+}
+
 export function agencyLocationsPriceSpec(interval: BillingInterval): PriceSpec {
   const tiers = agencyLocationTiers(interval);
   const signature = tiers.map((t) => `${t.up_to}x${t.unit_amount}`).join("-");
@@ -282,6 +300,8 @@ export function roleOfPrice(price: Stripe.Price | null | undefined): PriceRole |
     case "alacarte":
       return isAlacarteKey(meta.chub_key) && isAlacarteTier(meta.chub_tier) && isBillingInterval(interval)
         ? { kind: "alacarte", key: meta.chub_key, tier: meta.chub_tier, interval } : null;
+    case "social_plan":
+      return isSocialPlanKey(meta.chub_key) && isBillingInterval(interval) ? { kind: "social_plan", key: meta.chub_key, interval } : null;
     default:
       return null;
   }

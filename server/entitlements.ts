@@ -41,6 +41,16 @@
  * all — by applyAlacarteGrants, so every gate (requirePlan, requireModule, the
  * quotas) works the same with or without a plan. `plan` and `accessPlan` stay
  * null without one; `allowances` and `modules` carry what was bought.
+ *
+ * CONSTRUCTHUB SOCIAL (shared/social-plans.ts — the social suite sold as its
+ * own product on social.<domain>) is read from social_subscriptions the same
+ * way and laid over last: social publishing on every plan, AI posts on a
+ * schedule on Pro and Agency, the brands allowance (business locations: 1 / 5
+ * / unlimited — raised to at least that, never added on top), and on Agency
+ * the agency workspace and API units. `socialAccountsLimit` is the cap on
+ * connected social accounts: the social plan's number for an account whose
+ * social publishing comes ONLY from a social plan, unlimited for a platform
+ * plan or the `social` à la carte item (as before), 0 without access.
  */
 import { forgetPlatformAccess } from "./platform-access-cache";
 import type { Request, Response, NextFunction } from "express";
@@ -58,6 +68,10 @@ import {
 import { parseFoundingPrices, type FoundingPrices } from "@shared/pricing-terms";
 import { ALACARTE, ALACARTE_PRICING_HREF, STANDALONE_BASE_LIMITS, applyAlacarteGrants, alacarteItemForModule } from "@shared/alacarte";
 import { ALACARTE_JOIN_COLUMN, alacarteSchemaReady, alacarteStateOf, type AlacarteJoinedColumns, type AlacarteState } from "./billing/alacarte-store";
+import { applySocialPlanGrants, socialPlanModules, nextSocialPlanFor, socialCountLabel, SOCIAL_PLANS } from "@shared/social-plans";
+import {
+  SOCIAL_JOIN_COLUMN, socialBillingSchemaReady, socialSubscriptionStateOf, type SocialJoinedColumns, type SocialSubscriptionState,
+} from "./social/subscription-store";
 import {
   CALL_ASSISTANT_JOIN_COLUMNS, callAssistantSchemaReady, callAssistantSubscriptionOf,
   type CallAssistantJoinedColumns, type CallAssistantSubscriptionState,
@@ -113,6 +127,14 @@ export type Entitlements = {
    * are bought but waiting on a payment (shown, never granted).
    */
   alacarte: AlacarteState;
+  /** The account's ConstructHUB Social subscription (server/social/subscription-store.ts); its plan is already laid over `allowances` and `modules`. */
+  social?: SocialSubscriptionState;
+  /**
+   * Connected social accounts the account may hold: -1 (unlimited) for platform admins and for social publishing
+   * that comes from a platform plan or the à la carte item; the social plan's cap when it comes only from a
+   * ConstructHUB Social plan; 0 without social publishing.
+   */
+  socialAccountsLimit?: number;
   isPlatformAdmin: boolean;
   /** End of a Stripe-less grant (trial code); null for Stripe-managed or open-ended rows. */
   grantEndsAt: Date | null;
@@ -315,10 +337,10 @@ type PricingTermsColumns = {
  * an unknown user. A user without a subscription row comes back with the
  * subscription columns null.
  */
-export async function accountSubscriptionRow(userId: number): Promise<(SubscriptionRow & PricingTermsColumns & CallAssistantJoinedColumns & AlacarteJoinedColumns & { email?: string | null; addons?: unknown; id?: number | null }) | undefined> {
-  await Promise.all([callAssistantSchemaReady(), alacarteSchemaReady()]);
+export async function accountSubscriptionRow(userId: number): Promise<(SubscriptionRow & PricingTermsColumns & CallAssistantJoinedColumns & AlacarteJoinedColumns & SocialJoinedColumns & { email?: string | null; addons?: unknown; id?: number | null }) | undefined> {
+  await Promise.all([callAssistantSchemaReady(), alacarteSchemaReady(), socialBillingSchemaReady()]);
   const { rows: [row] } = await pool.query(
-    `SELECT u.email, s.*, t.seo_grandfathered_at, t.seo_grandfathered_plan, t.founding_member_at, t.founding_prices, ${CALL_ASSISTANT_JOIN_COLUMNS}, ${ALACARTE_JOIN_COLUMN} FROM users u
+    `SELECT u.email, s.*, t.seo_grandfathered_at, t.seo_grandfathered_plan, t.founding_member_at, t.founding_prices, ${CALL_ASSISTANT_JOIN_COLUMNS}, ${ALACARTE_JOIN_COLUMN}, ${SOCIAL_JOIN_COLUMN} FROM users u
        LEFT JOIN LATERAL (
          SELECT * FROM subscriptions x WHERE x.user_id = u.id ${SUBSCRIPTION_ORDER}
        ) s ON true
@@ -370,8 +392,16 @@ export async function getEntitlements(userId: number, now = new Date()): Promise
   // (nothing) when the account has no plan — so a gate reads one shape whatever was bought.
   const alacarte = alacarteStateOf(row?.alacarte_items);
   const planModules = admin ? ALL_MODULES : plan ? PLANS[plan].modules : NO_MODULES;
-  const planBase = admin ? platformAdminAllowances() : accessPlan ? allowancesFor(accessPlan, addons) : alacarte.active.length ? STANDALONE_BASE_LIMITS : null;
-  const overlaid = !admin && planBase && alacarte.active.length ? applyAlacarteGrants(planBase, planModules, alacarte.active) : null;
+  // A ConstructHUB Social plan (its own subscription) is laid over last, on the same footing: with no platform plan
+  // and no items it starts from the stand-alone base, so a social-only account can create its brands and post.
+  const social = socialSubscriptionStateOf(row?.social_subscription);
+  const planBase = admin ? platformAdminAllowances() : accessPlan ? allowancesFor(accessPlan, addons) : alacarte.active.length || social.plan ? STANDALONE_BASE_LIMITS : null;
+  const withItems = !admin && planBase && alacarte.active.length ? applyAlacarteGrants(planBase, planModules, alacarte.active) : null;
+  const overlaid = !admin && planBase && social.plan
+    ? applySocialPlanGrants(withItems?.limits ?? planBase, withItems?.modules ?? planModules, social.plan) : withItems;
+  // Social publishing from a platform plan or the à la carte item has no account cap (unchanged); from a social plan alone, the plan's.
+  const socialAccountsLimit = admin || (withItems?.modules ?? planModules).socialPublishing ? UNLIMITED
+    : social.plan ? SOCIAL_PLANS[social.plan].limits.connectedAccounts : 0;
   const base = overlaid?.limits ?? planBase;
   const allowances = base && !admin && seoGrandfathered && accessPlan ? withSeoGrandfathering(base, accessPlan) : base;
   const foundingMember = row?.founding_member_at
@@ -391,6 +421,8 @@ export async function getEntitlements(userId: number, now = new Date()): Promise
     subscriptionStatus: status,
     callAssistant,
     alacarte,
+    social,
+    socialAccountsLimit,
     isPlatformAdmin: admin,
     grantEndsAt: plan && grantEnd ? grantEnd : null,
     seoGrandfathered,
@@ -402,7 +434,8 @@ export async function getEntitlements(userId: number, now = new Date()): Promise
 export const accessPlanName = (ent: Pick<Entitlements, "accessPlan">): string => (ent.accessPlan ? PLANS[ent.accessPlan].name : "à la carte");
 
 /** Does the account hold allowances of its own (a plan, or à la carte items), as opposed to none at all? */
-export const ownsAllowances = (ent: Pick<Entitlements, "accessPlan" | "alacarte">): boolean => !!ent.accessPlan || ent.alacarte.active.length > 0;
+export const ownsAllowances = (ent: Pick<Entitlements, "accessPlan" | "alacarte"> & Partial<Pick<Entitlements, "social">>): boolean =>
+  !!ent.accessPlan || ent.alacarte.active.length > 0 || !!ent.social?.plan;
 
 /** The cheapest plan whose limits pass `test` (for upgrade prompts). */
 export function cheapestPlanWhere(test: (limits: PlanLimits) => boolean): PlanKey | null {
@@ -490,6 +523,15 @@ export async function billedLocationCount(userId: number): Promise<number> {
 /** The 403 for a full location allowance. */
 export function sendLocationLimit(res: Response, ent: Entitlements, used: number, adding = 1) {
   const limit = ent.allowances?.locations ?? 0;
+  // A ConstructHUB Social account with no platform plan: its locations are its brands, and the way up is a social plan.
+  if (!ent.accessPlan && ent.social?.plan) {
+    const next = nextSocialPlanFor(ent.social.plan, "brands");
+    const raise = next ? ` To add another brand, move to ${SOCIAL_PLANS[next].name} (${socialCountLabel(SOCIAL_PLANS[next].limits.brands, "brand").toLowerCase()}).` : "";
+    return sendLimitReached(res, {
+      feature: "locations", limit, used,
+      message: `Your ${SOCIAL_PLANS[ent.social.plan].name} plan covers ${plural(limit, "brand")} and ${inUse(used)}.${raise}`,
+    });
+  }
   const plan = ent.accessPlan ? PLANS[ent.accessPlan].name : "current";
   // 2026-10-09: no extra-location add-on — the answer is always the next plan up (Unlimited has no cap).
   const raise = raiseHint(ent, "locations", ["location"]);
@@ -683,9 +725,9 @@ export async function usersWithModule(userIds: readonly number[], module: Module
   const ids = [...new Set(userIds.filter((id) => Number.isSafeInteger(id)))];
   const out = new Set<number>();
   if (!ids.length) return out;
-  await alacarteSchemaReady();
+  await Promise.all([alacarteSchemaReady(), socialBillingSchemaReady()]);
   const { rows } = await pool.query(
-    `SELECT u.id AS account_id, u.email, s.plan, s.status, s.stripe_subscription_id, s.current_period_end, ${ALACARTE_JOIN_COLUMN} FROM users u
+    `SELECT u.id AS account_id, u.email, s.plan, s.status, s.stripe_subscription_id, s.current_period_end, ${ALACARTE_JOIN_COLUMN}, ${SOCIAL_JOIN_COLUMN} FROM users u
        LEFT JOIN LATERAL (
          SELECT * FROM subscriptions x WHERE x.user_id = u.id ${SUBSCRIPTION_ORDER}
        ) s ON true
@@ -694,7 +736,9 @@ export async function usersWithModule(userIds: readonly number[], module: Module
     const plan = activePlanKey(row, now);
     // An à la carte item in force switches its modules on with or without a plan (shared/alacarte.ts).
     const viaItem = alacarteStateOf(row.alacarte_items).active.some((h) => ALACARTE[h.key].grants.modules?.includes(module));
-    if (isPlatformAdminEmail(row.email) || (plan && PLANS[plan].modules[module]) || viaItem) out.add(Number(row.account_id));
+    const socialPlan = socialSubscriptionStateOf(row.social_subscription).plan;
+    const viaSocial = !!socialPlan && socialPlanModules(socialPlan).includes(module);
+    if (isPlatformAdminEmail(row.email) || (plan && PLANS[plan].modules[module]) || viaItem || viaSocial) out.add(Number(row.account_id));
   }
   return out;
 }

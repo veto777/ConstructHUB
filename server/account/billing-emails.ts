@@ -40,6 +40,7 @@ import { PRIMARY_DOMAIN, siteBaseUrl } from "../site-context";
 import {
   PLANS, ADDONS, ADDON_KEYS, planPriceCents, addonPriceCents, isCallAssistantAddon, LEGACY_AGENCY_INCLUDED_LOCATIONS, type AddonKey, type BillingInterval,
 } from "@shared/plans";
+import { SOCIAL_PLANS, SOCIAL_PRODUCT_NAME } from "@shared/social-plans";
 import { describeSubscription, roleOfPrice, agencyLocationTiers, tieredAmountCents } from "../billing/prices";
 import { subscriptionPeriodEnd, cancellationOf } from "../billing/sync";
 import { COURSE_BUNDLE } from "../catalog";
@@ -380,6 +381,8 @@ function labelForRole(price: Stripe.Price | null, fallback: string | null): stri
     case "crm_plan": return `ConstructHUB ${CRM_PLANS[role.key].name} plan (${intervalWord(role.interval)})`;
     case "crm_seat": return `ConstructHUB CRM extra seat (${intervalWord(role.interval)})`;
     case "crm_addon": return `ConstructHUB CRM ${CRM_ADDONS[role.key].name} add-on (${intervalWord(role.interval)})`;
+    // ConstructHUB Social is its own subscription too.
+    case "social_plan": return `${SOCIAL_PRODUCT_NAME} ${SOCIAL_PLANS[role.key].name} plan (${intervalWord(role.interval)})`;
     default: return fallback?.trim() || price?.nickname || "Item";
   }
 }
