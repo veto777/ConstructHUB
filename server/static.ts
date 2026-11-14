@@ -70,7 +70,7 @@ export function buildSocialSitemap(date = new Date().toISOString().slice(0, 10))
 
 /** ConstructHUB Social's robots.txt: a public site — its pages may be crawled, its API and app may not. */
 export function socialRobotsTxt(): string {
-  return `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /social-media\nDisallow: /settings\nDisallow: /welcome\nDisallow: /plans\nDisallow: /brands\n\nSitemap: ${SOCIAL_BASE}/sitemap.xml\n`;
+  return `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /social-media\nDisallow: /settings\nDisallow: /welcome\nDisallow: /plans\nDisallow: /brands\nDisallow: /agency\n\nSitemap: ${SOCIAL_BASE}/sitemap.xml\n`;
 }
 
 /** The hashed bundles a build's index.html loads (/assets/index-….js, /assets/index-….css). */

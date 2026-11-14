@@ -40,7 +40,7 @@ import { FeaturesCataloguePage, FeaturePageRoute, FeatureAdLanding, LegacyLandin
 import { ToolRouteGate } from "@/components/tool-route-gate";
 import { PlatformPlanGate } from "@/components/platform-plan-gate";
 import { CrmLogo } from "@/components/crm-logo";
-import { isPortal, isClientPortal, marketingUrl, portalUrl } from "@/lib/site";
+import { isPortal, isClientPortal, isSocialSite, marketingUrl, portalUrl } from "@/lib/site";
 import HomePage from "@/pages/home";
 import AdsConsultantChat from "@/components/ads-consultant-chat";
 import HubWidget from "@/components/hub/hub-widget";
@@ -64,6 +64,8 @@ const InvitePage = lazyPage(() => import("@/pages/invite"));
 const CloudflarePage = lazyPage(() => import("@/pages/site-connections").then((m) => ({ default: m.CloudflarePage })));
 const SearchConsolePage = lazyPage(() => import("@/pages/site-connections").then((m) => ({ default: m.SearchConsolePage })));
 const SocialMediaPage = lazyPage(() => import("@/pages/social-media"));
+// ConstructHUB Social on its own host (social.<domain>): its own router, pages and chrome (client/src/social-site/).
+const SocialSiteApp = lazyPage(() => import("@/social-site/app"));
 const YelpPage = lazyPage(() => import("@/pages/yelp"));
 const GuidesPage = lazyPage(() => import("@/pages/guides"));
 const TutorialsPage = lazyPage(() => import("@/pages/tutorials"));
@@ -812,6 +814,8 @@ function AppContent() {
 
   const portal = isPortal();
   const clientPortal = isClientPortal();
+  // ConstructHUB Social's host is its own product: it sets its own titles and head (social-site/app.tsx).
+  const socialSite = !portal && !clientPortal && isSocialSite();
 
   // The CRM is its own product — its own tab title, never the marketing one; each CRM page names itself
   // ("Clients · ConstructHub CRM", lib/page-titles.ts).
@@ -840,16 +844,16 @@ function AppContent() {
   // Each growth-app page gets its own tab title (runs after the page's own
   // effects, so self-titled pages are skipped rather than overwritten).
   useEffect(() => {
-    if (portal || clientPortal || isSelfTitled(location)) return;
+    if (portal || clientPortal || socialSite || isSelfTitled(location)) return;
     // A marketing or public app page's title is the one the server wrote into its HTML (shared/route-meta.ts).
     const meta = pageMetaFor(location);
     if (meta) { document.title = meta.title; return; }
     // Every app route has its own title, "<Page> · <Tool> · ConstructHUB" (lib/page-titles.ts; server/page-titles.test.ts).
     document.title = appPageTitle(location) ?? DEFAULT_TITLE;
-  }, [location, portal, clientPortal]);
+  }, [location, portal, clientPortal, socialSite]);
 
   // Canonical link, Open Graph / Twitter tags and JSON-LD follow the page (lib/seo-head.ts); never on the portals.
-  useSeoHead(location, !portal && !clientPortal);
+  useSeoHead(location, !portal && !clientPortal && !socialSite);
 
   if (location === "/free-site-scan") return <FreeSiteScanPage />;
   // Reputation restoration and its free scan / report (pages/reputation.tsx): full-bleed for everyone.
@@ -879,6 +883,9 @@ function AppContent() {
       </div>
     );
   }
+
+  // ConstructHUB Social's host shows nothing but that product: its public pages signed out, the Social suite signed in.
+  if (socialSite) return <Suspense fallback={null}><SocialSiteApp user={user} /></Suspense>;
 
   const showAdsChat = location.startsWith("/google-ads") || location.startsWith("/google-ad-fraud");
 

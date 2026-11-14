@@ -81,3 +81,75 @@ export function marketingUrl(path = "/"): string {
   if (forcedPortal()) return `${path}${path.includes("?") ? "&" : "?"}portal=0`;
   return path;
 }
+
+/**
+ * ConstructHUB Social (social.constructhub.*) — the social media suite as its own product: its own public pages,
+ * its own sign-in session and, signed in, nothing but the Social suite. Kept in lockstep with
+ * server/site-context.ts (SOCIAL_PREFIX env) and shared/social-site.ts.
+ *
+ * Local dev and the build's prerender have no social.<domain> to open, so on a local host only (localhost,
+ * 127.0.0.1, *.localhost) the social site can be forced: `?site=social` turns it on and remembers it for the tab's
+ * later navigations (localStorage `ch_site`), `?site=main` turns it off; VITE_FORCE_SOCIAL=true forces it for a
+ * whole dev build. A real host is never switched by a query string.
+ */
+const SOCIAL_HOST_PREFIX = "social.";
+const SITE_OVERRIDE_KEY = "ch_site";
+
+function localHost(host: string): boolean {
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host.endsWith(".localhost");
+}
+
+function forcedSocial(): boolean {
+  if (import.meta.env?.VITE_FORCE_SOCIAL === "true") return true;
+  if (!localHost(window.location.hostname.toLowerCase())) return false;
+  let q: string | null = null;
+  try { q = new URLSearchParams(window.location.search).get("site"); } catch { /* no usable query */ }
+  try {
+    if (q === "social") window.localStorage.setItem(SITE_OVERRIDE_KEY, "social");
+    else if (q === "main") window.localStorage.removeItem(SITE_OVERRIDE_KEY);
+    return q === "social" || (q !== "main" && window.localStorage.getItem(SITE_OVERRIDE_KEY) === "social");
+  } catch {
+    return q === "social";
+  }
+}
+
+/** `path` with its `site` query parameter set (replacing one already there), the hash kept. */
+function withSiteParam(path: string, site: "main" | "social"): string {
+  const [rest, hash = ""] = path.split("#");
+  const [pathname, query = ""] = rest.split("?");
+  const params = new URLSearchParams(query);
+  params.set("site", site);
+  return `${pathname}?${params}${hash ? `#${hash}` : ""}`;
+}
+
+export function isSocialSite(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.location.hostname.toLowerCase().startsWith(SOCIAL_HOST_PREFIX) || forcedSocial();
+}
+
+/** The main site's address for a path, from the social site: social.constructhub.us → constructhub.us (port kept). */
+export function mainSiteUrl(path = "/"): string {
+  if (typeof window === "undefined") return path;
+  const host = window.location.host.toLowerCase();
+  if (host.startsWith(SOCIAL_HOST_PREFIX)) return `${window.location.protocol}//${host.slice(SOCIAL_HOST_PREFIX.length)}${path}`;
+  // A social site forced onto a local host: the main site is this host with the force off.
+  if (forcedSocial()) return withSiteParam(path, "main");
+  return path;
+}
+
+/** ConstructHUB Social's address for a path, from the main site: constructhub.us → social.constructhub.us. */
+export function socialSiteUrl(path = "/"): string {
+  if (typeof window === "undefined") return `https://social.constructhub.us${path}`;
+  const host = window.location.host.toLowerCase();
+  if (host.startsWith(SOCIAL_HOST_PREFIX)) return path;
+  if (localHost(window.location.hostname.toLowerCase())) return withSiteParam(path, "social");
+  const bare = host.replace(/^www\./, "");
+  const prefix = CRM_HOST_PREFIXES.find((p) => bare.startsWith(p));
+  return `${window.location.protocol}//${SOCIAL_HOST_PREFIX}${prefix ? bare.slice(prefix.length) : bare}${path}`;
+}
+
+/** What the Social suite calls a business: a "brand" on ConstructHUB Social (any business), a "business" on the main site. Wording only. */
+export function businessWord(form: "one" | "many" = "one", capital = false): string {
+  const word = isSocialSite() ? (form === "one" ? "brand" : "brands") : (form === "one" ? "business" : "businesses");
+  return capital ? word[0].toUpperCase() + word.slice(1) : word;
+}

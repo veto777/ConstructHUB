@@ -29,6 +29,7 @@ import {
 } from "@shared/social";
 import { GuidesContent } from "@/pages/guides";
 import { useUrlParam } from "@/hooks/use-url-param";
+import { businessWord, isSocialSite } from "@/lib/site";
 import { SocialYoutube } from "@/components/social-youtube";
 import { SocialConnect } from "@/components/social-connect";
 import { SocialAccountStats, SocialPostInsights } from "@/components/social-insights";
@@ -186,7 +187,7 @@ export default function SocialMediaPage() {
         title={VIEW_HEAD[view][0]}
         description={VIEW_HEAD[view][1]}
         flush
-        actions={<GooglePill href="/guides?topic=social" label="How it works" testId="link-how-it-works" />}
+        actions={<GooglePill href={isSocialSite() ? "/social-media/guides" : "/guides?topic=social"} label="How it works" testId="link-how-it-works" />}
       />
       {planRequired ? (
         // The plan doesn't include social publishing: the standard plan card, in the page, instead of
@@ -202,7 +203,7 @@ export default function SocialMediaPage() {
           {chosen ? <SocialWorkbench key={JSON.stringify([accountId, business])} view={view} accountId={accountId} businessId={business === "all" ? null : Number(business)} all={business === "all"} draftEdits={editsFor === accountId ? draftEdits : {}} onEditDraft={editDraft} /> : <>
             {/* The guides don't depend on a business: /guides lands here. */}
             {view === "guides" && <GuidesContent />}
-            {!business && !noBusinesses && view !== "guides" && <p className="text-sm g-text-2">Click Open on a business above. Add or import businesses in <a className="g-link" href="/locations">Locations</a>.</p>}
+            {!business && !noBusinesses && view !== "guides" && <p className="text-sm g-text-2">{isSocialSite() ? <>Click Open on a brand above. Add a brand in <a className="g-link" href="/brands">Brands</a>.</> : <>Click Open on a business above. Add or import businesses in <a className="g-link" href="/locations">Locations</a>.</>}</p>}
           </>}
         </>
       )}
@@ -617,8 +618,8 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
       {!all && tab === "overview" && <SocialOverview business={String(businessId)} businessId={businessId} accounts={accounts} />}
       {!all && tab === "overview" && <SocialWeek businessId={businessId} all={false} business={String(businessId)} />}
       {tab === "one-business" && (
-        <Notice tone="info" title="Choose one business" testId="notice-social-one-business" action={<OpenOneBusiness view={view} />}>
-          {view === "compose" ? "Posts are written for one business at a time." : view === "auto" ? "Auto mode is set for each business." : view === "accounts" ? "Accounts are connected for each business." : "This view is for one business at a time."} Pick it in the Business menu above.
+        <Notice tone="info" title={`Choose one ${businessWord()}`} testId="notice-social-one-business" action={<OpenOneBusiness view={view} />}>
+          {view === "compose" ? `Posts are written for one ${businessWord()} at a time.` : view === "auto" ? `Auto mode is set for each ${businessWord()}.` : view === "accounts" ? `Accounts are connected for each ${businessWord()}.` : `This view is for one ${businessWord()} at a time.`} Pick it in the {businessWord("one", true)} menu above.
         </Notice>
       )}
       {tab === "calendar" && <SocialWeek full businessId={businessId} all={all} business={all ? "all" : String(businessId)} />}
@@ -667,7 +668,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                 )
               )}
               {/* Google Business Profile: the same post to the linked Google listing, through the Google posts queue. */}
-              {!all && (
+              {!all && !isSocialSite() && (
                 <div className="space-y-3 rounded-lg border p-3" data-testid="composer-gbp" data-linked={gbpLinked ? "true" : "false"}>
                   {gbpLinked && gbpPlanBlocked ? (
                     <p className="flex flex-wrap items-center gap-2 text-sm" data-testid="text-gbp-needs-plan">
@@ -1580,13 +1581,13 @@ function BusinessSwitch({ business, items, total, onChange }: { business: string
   const listed = items.some((b) => String(b.id) === business) || business === "all" || !business;
   return (
     <label className="flex min-w-0 items-center gap-2 text-sm" data-testid="social-business-switch">
-      <span className="g-text-2 shrink-0">Business</span>
-      <select aria-label="Business" className={`${selectClass} max-w-[22rem]`} value={business ?? ""} onChange={(e) => onChange(e.target.value === "__pick" ? "" : e.target.value)}>
-        {!business && <option value="">Choose a business…</option>}
-        {!listed && <option value={business!}>This business</option>}
+      <span className="g-text-2 shrink-0">{businessWord("one", true)}</span>
+      <select aria-label={businessWord("one", true)} className={`${selectClass} max-w-[22rem]`} value={business ?? ""} onChange={(e) => onChange(e.target.value === "__pick" ? "" : e.target.value)}>
+        {!business && <option value="">Choose a {businessWord()}…</option>}
+        {!listed && <option value={business!}>This {businessWord()}</option>}
         {items.map((b) => <option key={b.id} value={String(b.id)}>{b.business_name}{b.city ? ` · ${b.city}` : ""}</option>)}
-        {(total > 1 || business === "all") && <option value="all">All clients (calendar and posts)</option>}
-        <option value="__pick">{total > 1 ? `All ${total} businesses and bulk actions…` : "Business list…"}</option>
+        {(total > 1 || business === "all") && <option value="all">{isSocialSite() ? "All brands (calendar and posts)" : "All clients (calendar and posts)"}</option>}
+        <option value="__pick">{total > 1 ? `All ${total} ${businessWord("many")} and bulk actions…` : `${businessWord("one", true)} list…`}</option>
       </select>
     </label>
   );

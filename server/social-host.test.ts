@@ -10,7 +10,7 @@ import {
 } from "./site-context";
 import { buildSocialSitemap, socialRobotsTxt, SOCIAL_BASE, PUBLIC_ROUTES } from "./static";
 import { withSocialSeoHead, socialJsonLd } from "./seo-html";
-import { SOCIAL_PUBLIC_ROUTES, SOCIAL_ROUTE_META, SOCIAL_NETWORKS, SOCIAL_FAQ, isSocialSitePath } from "@shared/social-site";
+import { SOCIAL_SITE_ORIGIN, SOCIAL_PUBLIC_ROUTES, SOCIAL_ROUTE_META, SOCIAL_NETWORKS, SOCIAL_FAQ, isSocialSitePath } from "@shared/social-site";
 import { SOCIAL_PLANS } from "@shared/social-plans";
 
 const req = (host: string, extra: Record<string, string> = {}) => ({ headers: { host, ...extra } });
@@ -75,6 +75,8 @@ describe("the social host", () => {
 describe("the social site's SEO plumbing", () => {
   it("has its own sitemap and robots.txt on its own origin", () => {
     expect(SOCIAL_BASE).toBe(`https://${SOCIAL_HOST}`);
+    // The main site's link to the product (shared/social-site.ts) is the same address.
+    if (!process.env.SOCIAL_PREFIX && !process.env.PRIMARY_DOMAIN && !process.env.SITE_DOMAINS) expect(SOCIAL_SITE_ORIGIN).toBe(SOCIAL_BASE);
     const sitemap = buildSocialSitemap("2026-11-14");
     for (const r of SOCIAL_PUBLIC_ROUTES) expect(sitemap).toContain(`<loc>${SOCIAL_BASE}${r}</loc><lastmod>2026-11-14</lastmod>`);
     expect(sitemap).not.toContain(`https://${PRIMARY_DOMAIN}/`);

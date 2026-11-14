@@ -9,6 +9,8 @@ import { SOCIAL_PLANS, SOCIAL_PLAN_KEYS, SOCIAL_PRODUCT_NAME, SOCIAL_TRIAL_DAYS,
 import type { RouteMeta } from "./route-meta";
 
 export const SOCIAL_SITE_NAME = SOCIAL_PRODUCT_NAME;
+/** The product's public address, for links from the main site (the server derives its own from SOCIAL_PREFIX + the primary domain). */
+export const SOCIAL_SITE_ORIGIN = "https://social.constructhub.us";
 
 /**
  * The networks the site names. Only what the code connects today (server/social/native.ts nativeNetworks).
@@ -48,7 +50,7 @@ export function socialPageMetaFor(path: string): RouteMeta {
 }
 
 /** The app's own pages on the social host (signed in). Everything else is sent to the same path on the main site. */
-export const SOCIAL_APP_PATHS: readonly string[] = ["/plans", "/welcome", "/settings", "/brands"];
+export const SOCIAL_APP_PATHS: readonly string[] = ["/plans", "/welcome", "/settings", "/brands", "/agency"];
 
 /** Does the social host answer this path itself (a public page, the sign-in page, its app)? */
 export function isSocialSitePath(path: string): boolean {
