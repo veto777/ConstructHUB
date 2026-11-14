@@ -15,6 +15,7 @@ import { postSchema, postPayload, tiktokPrivacyOf, type Destination } from "../.
 import { decryptKey, SocialError } from "./client";
 import { OutstandClient, OUTSTAND_MARK } from "./outstand";
 import type { SocialClient } from "./provider";
+import { postLog, snippet } from "./log";
 
 /**
  * A stored connection that is neither of ours (an API key for the third-party provider Social Media used before it
@@ -181,6 +182,8 @@ export async function createPosts(userId: number, raw: unknown, businessId: numb
     try {
       const rows = await insertPosts(c, userId, input, false, false, undefined, businessId);
       await c.query("COMMIT");
+      for (const p of rows) await postLog(p, input.draft ? "post.created" : input.scheduledTime ? "post.scheduled" : "post.queued", "ok",
+        `${input.scheduledTime && !input.draft ? `For ${input.scheduledTime} · ` : ""}${snippet(p.payload?.post?.content?.text)}`);
       return rows;
     } catch (e) {
       await c.query("ROLLBACK");
