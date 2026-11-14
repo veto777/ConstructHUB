@@ -47,18 +47,15 @@ export type SocialPlanFeatures = {
   writing: boolean;
   /** Posting to many brands at once. */
   bulk: boolean;
+  /** The weekly posting schedule and its queue (Calendar → Posting schedule, "Add to queue" under New post). */
+  queue: boolean;
   /** Team members and client workspaces. */
   team: boolean;
   /** Public API (keys in Settings; posts can be read and created through it). */
   api: boolean;
+  /** Outbound webhooks (server/social/webhooks.ts). They ride on the API allowance, which only Agency has. */
+  webhooks: boolean;
 };
-
-/**
- * In the owner's plan for these tiers but NOT built yet, so no page names them (the site only says what the
- * product does today): a posting-slot queue on Pro and Agency, and webhooks on Agency. When one ships, add its
- * feature flag above, its row to SOCIAL_COMPARISON and its line to socialPlanBullets.
- */
-export const SOCIAL_PLANNED_FEATURES: readonly string[] = ["Posting-slot queue (Pro, Agency)", "Webhooks (Agency)"];
 
 export type SocialPlan = {
   key: SocialPlanKey;
@@ -80,7 +77,7 @@ export const SOCIAL_PLANS: Record<SocialPlanKey, SocialPlan> = {
     tagline: "One brand, every network.",
     monthlyCents: 1900,
     limits: { brands: 1, connectedAccounts: 25, scheduledPosts: UNLIMITED, teamSeats: 1, apiUnitsPerMonth: 0 },
-    features: { writing: false, bulk: false, team: false, api: false },
+    features: { writing: false, bulk: false, queue: false, team: false, api: false, webhooks: false },
   },
   pro: {
     key: "pro",
@@ -88,7 +85,7 @@ export const SOCIAL_PLANS: Record<SocialPlanKey, SocialPlan> = {
     tagline: "Several brands, with writing help and auto mode.",
     monthlyCents: 7900,
     limits: { brands: 5, connectedAccounts: 100, scheduledPosts: UNLIMITED, teamSeats: 1, apiUnitsPerMonth: 0 },
-    features: { writing: true, bulk: true, team: false, api: false },
+    features: { writing: true, bulk: true, queue: true, team: false, api: false, webhooks: false },
     highlighted: true,
   },
   agency: {
@@ -97,7 +94,7 @@ export const SOCIAL_PLANS: Record<SocialPlanKey, SocialPlan> = {
     tagline: "For marketing agencies: every client in one place.",
     monthlyCents: 44900,
     limits: { brands: UNLIMITED, connectedAccounts: UNLIMITED, scheduledPosts: UNLIMITED, teamSeats: UNLIMITED, apiUnitsPerMonth: 250_000 },
-    features: { writing: true, bulk: true, team: true, api: true },
+    features: { writing: true, bulk: true, queue: true, team: true, api: true, webhooks: true },
   },
 };
 
@@ -187,9 +184,11 @@ export const SOCIAL_COMPARISON: readonly SocialComparisonRow[] = [
   { label: "Log of every post", values: perPlan(() => true) },
   { label: "Writing help and auto mode", values: perPlan((p) => p.features.writing) },
   { label: "Post to many brands at once", values: perPlan((p) => p.features.bulk) },
+  { label: "Posting schedule and queue", values: perPlan((p) => p.features.queue) },
   { label: "Team members", values: perPlan((p) => (p.features.team ? (p.limits.teamSeats === UNLIMITED ? "Unlimited" : String(p.limits.teamSeats)) : false)) },
   { label: "Client workspaces", values: perPlan((p) => p.features.team) },
   { label: "API", values: perPlan((p) => p.features.api) },
+  { label: "Webhooks", values: perPlan((p) => p.features.webhooks) },
 ];
 
 /** The short list under each plan card. */
@@ -201,6 +200,6 @@ export function socialPlanBullets(plan: SocialPlanKey): string[] {
     "Unlimited scheduled posts",
   ];
   if (plan === "starter") return [...base, "Every supported network", "Calendar, inbox, analytics and logs"];
-  if (plan === "pro") return [...base, "Everything in Starter", "Writing help and auto mode", "Post to many brands at once"];
-  return [...base, "Everything in Pro", "Team members and client workspaces", "API"];
+  if (plan === "pro") return [...base, "Everything in Starter", "Writing help and auto mode", "Post to many brands at once", "Posting schedule and queue"];
+  return [...base, "Everything in Pro", "Team members and client workspaces", "API", "Webhooks"];
 }

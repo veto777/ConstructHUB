@@ -119,7 +119,6 @@ describe("the social site's SEO plumbing", () => {
   it("names no other company, and only networks the code connects", () => {
     const copy = JSON.stringify([SOCIAL_ROUTE_META, SOCIAL_FAQ]);
     for (const name of ["Blotato", "Hootsuite", "Buffer", "Later", "Sprout"]) expect(copy).not.toContain(name);
-    expect(SOCIAL_NETWORKS).not.toContain("LinkedIn");
-    expect(SOCIAL_NETWORKS).toEqual(expect.arrayContaining(["Facebook", "Instagram", "Threads", "TikTok", "X", "Pinterest", "Bluesky", "Mastodon", "Tumblr", "Reddit"]));
+    expect(SOCIAL_NETWORKS).toEqual(expect.arrayContaining(["Facebook", "Instagram", "Threads", "TikTok", "X", "LinkedIn", "YouTube", "Pinterest", "Bluesky", "Mastodon", "Tumblr", "Reddit"]));
   });
 });

@@ -56,8 +56,9 @@ Rules in `server/entitlements.ts`:
 - The global API paywall (`server/platform-access.ts`) lets a social plan holder in, and
   `/api/social/billing/*` is open without a plan so a new account can buy one.
 
-In the owner's plan but **not built**, so no page names them (`SOCIAL_PLANNED_FEATURES`): a
-posting-slot queue (Pro, Agency) and webhooks (Agency).
+The posting schedule and its queue (Pro, Agency) and outbound webhooks (Agency) are built
+(`server/social/queue.ts`, `server/social/webhooks.ts`) and named in the plan lists
+(`shared/social-plans.ts` SOCIAL_COMPARISON and socialPlanBullets).
 
 ## Billing
 
@@ -182,24 +183,22 @@ To see the prerendered pages: `npm run build`, then look in `dist/public/prerend
 - [ ] Stripe trial-ending reminder email on.
 - [ ] Deploy, then one test purchase per plan with a real card; check the row in `social_subscriptions`.
 - [ ] Connect one account of each network from the social host (exercises the hand-off).
-- [ ] Owner read of the landing and pricing copy; new screenshots taken on the social host.
+- [ ] Owner read of the landing and pricing copy (the screenshots on the landing were taken on the
+      social host, on a fictional sample brand).
 - [ ] Search Console property + sitemap.
 
 ## Not done yet
 
-- **Posting-slot queue** and **webhooks**: in the owner's plan list, not in the code. No page names them.
 - **Brand logo and timezone** at brand creation. The logo goes through the Media Library, which is not
   part of the product; the timezone is an Auto mode setting (Pro and up).
 - **Agency team page** (`/agency` on the social host) is the main site's agency page as it is. Its
   wording talks about Google locations and it links to main-site pages.
-- **LinkedIn and YouTube** are not named on the site (`SOCIAL_NETWORKS_PENDING`). Move them into
-  `SOCIAL_NETWORKS` when customers can connect them.
 - **Emails** sent to a social-host sign-up (verify, welcome, receipts) are ConstructHUB's. The welcome
   email describes the contractor tools.
 - **Connected-accounts cap** counts accounts connected through ConstructHUB's own apps. Accounts on an
   Outstand connection are not counted.
 - **Trial-ending notice**: Stripe's, not the app's (see Billing).
-- **Screenshots**: the landing page uses the existing Posts screenshot, which shows the main site's
-  header and a roofing business.
+- **Screenshots**: the landing page shows real screens of the social host taken on a fictional sample
+  brand (`client/public/feature-shots/socialSuite-*`).
 - **Signed-in pages were checked with a mocked API only** (routing and rendering). Checkout, the
   webhook and the OAuth hand-off have unit tests but have not been run against Stripe or a network.

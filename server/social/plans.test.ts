@@ -51,9 +51,9 @@ describe("the price book", () => {
     expect(SOCIAL_PLAN_KEYS.map((k) => SOCIAL_PLANS[k].limits.brands)).toEqual([1, 5, UNLIMITED]);
     expect(SOCIAL_PLAN_KEYS.map((k) => SOCIAL_PLANS[k].limits.connectedAccounts)).toEqual([25, 100, UNLIMITED]);
     for (const k of SOCIAL_PLAN_KEYS) expect(SOCIAL_PLANS[k].limits.scheduledPosts).toBe(UNLIMITED);
-    expect(SOCIAL_PLANS.starter.features).toEqual({ writing: false, bulk: false, team: false, api: false });
-    expect(SOCIAL_PLANS.pro.features).toEqual({ writing: true, bulk: true, team: false, api: false });
-    expect(SOCIAL_PLANS.agency.features).toEqual({ writing: true, bulk: true, team: true, api: true });
+    expect(SOCIAL_PLANS.starter.features).toEqual({ writing: false, bulk: false, queue: false, team: false, api: false, webhooks: false });
+    expect(SOCIAL_PLANS.pro.features).toEqual({ writing: true, bulk: true, queue: true, team: false, api: false, webhooks: false });
+    expect(SOCIAL_PLANS.agency.features).toEqual({ writing: true, bulk: true, queue: true, team: true, api: true, webhooks: true });
     expect(nextSocialPlanFor("starter", "brands")).toBe("pro");
     expect(nextSocialPlanFor("pro", "connectedAccounts")).toBe("agency");
     expect(nextSocialPlanFor("agency", "brands")).toBeNull();
@@ -65,8 +65,11 @@ describe("the price book", () => {
     expect(row("Connected social accounts")).toEqual({ starter: "Up to 25", pro: "Up to 100", agency: "Unlimited" });
     expect(row("Writing help and auto mode")).toEqual({ starter: false, pro: true, agency: true });
     expect(row("API")).toEqual({ starter: false, pro: false, agency: true });
-    // Not built yet, so no page names them: the posting-slot queue and webhooks.
-    expect(JSON.stringify([SOCIAL_COMPARISON, SOCIAL_PLAN_KEYS.map(socialPlanBullets)])).not.toMatch(/slot|webhook/i);
+    // Built and named: the posting schedule and its queue on Pro and Agency, webhooks on Agency.
+    expect(row("Posting schedule and queue")).toEqual({ starter: false, pro: true, agency: true });
+    expect(row("Webhooks")).toEqual({ starter: false, pro: false, agency: true });
+    expect(socialPlanBullets("pro")).toContain("Posting schedule and queue");
+    expect(socialPlanBullets("agency")).toContain("Webhooks");
     expect(socialPlanBullets("starter")[0]).toBe("1 brand");
     expect(socialPlanBullets("agency")[0]).toBe("Unlimited brands");
     const copy = JSON.stringify([SOCIAL_PLANS, SOCIAL_COMPARISON, SOCIAL_PLAN_KEYS.map(socialPlanBullets)]);

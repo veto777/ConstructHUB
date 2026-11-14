@@ -14,13 +14,11 @@ export const SOCIAL_SITE_ORIGIN = "https://social.constructhub.us";
 
 /**
  * The networks the site names. Only what the code connects today (server/social/native.ts nativeNetworks).
- * A network joins this list when its connection ships — move it over from SOCIAL_NETWORKS_PENDING.
+ * A network joins this list when its connection ships.
  */
 export const SOCIAL_NETWORKS: readonly string[] = [
-  "Facebook", "Instagram", "Threads", "TikTok", "X", "Pinterest", "Bluesky", "Mastodon", "Tumblr", "Reddit",
+  "Facebook", "Instagram", "Threads", "TikTok", "X", "LinkedIn", "YouTube", "Pinterest", "Bluesky", "Mastodon", "Tumblr", "Reddit",
 ];
-/** Being built on another branch; not shown anywhere until they are moved into SOCIAL_NETWORKS. */
-export const SOCIAL_NETWORKS_PENDING: readonly string[] = ["LinkedIn", "YouTube"];
 
 /** "Facebook, Instagram, … and Reddit". */
 export const socialNetworkList = (): string =>
