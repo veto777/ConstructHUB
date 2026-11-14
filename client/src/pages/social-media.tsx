@@ -41,6 +41,8 @@ import { socialHref, socialViewOf, type SocialView } from "@/components/social-t
 import { NetworkBadge, NetworkIcon, SocialWeek, networkName } from "@/components/social-week";
 import { XPreview } from "@/components/social-x";
 import { TikTokDeclaration, TikTokPanel } from "@/components/social-tiktok";
+import { TextActions, WriteForMe } from "@/components/social-writer";
+import { ImportPosts } from "@/components/social-import";
 
 // Google's rounded field shape for the native selects (the surface supplies the hairline colour).
 const selectClass = "h-10 w-full rounded-full border border-input bg-background px-4 text-sm";
@@ -339,6 +341,8 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
   // failed the checkbox stays offered and the server's own refusal is shown.
   const entitlements = useQuery<EntitlementsInfo>({ queryKey: ["/api/entitlements"] });
   const gbpPlanBlocked = !!entitlements.data && entitlements.data.modules?.autoPosts !== true;
+  // Writing help in the composer is the same module; while /api/entitlements is loading it stays offered (the server refuses with its own words).
+  const canWrite = !gbpPlanBlocked;
   const [gbpChecked, setGbpOn] = useState(false), [gbpPhotoId, setGbpPhotoId] = useState("");
   const gbpOn = gbpChecked && !gbpPlanBlocked;
   const [gbpRequestKey, setGbpRequestKey] = useState(() => crypto.randomUUID());
@@ -856,6 +860,12 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                 );
               })}
             </fieldset>
+            {/* Writing help (components/social-writer.tsx): fills the text below; what is already typed is never replaced without asking. */}
+            <WriteForMe businessId={businessId} enabled={canWrite} destinations={liveDestinations} hasText={!!text.trim() || Object.values(tweaks).some((t) => t.trim())}
+              mediaUrls={urls()} disabled={!!submission || mutation.isPending} draftsHref={socialHref("posts", String(businessId), { state: "draft" })}
+              onFill={(next, nextTweaks) => { setText(next); setTweaks(nextTweaks); }}
+              onAddMedia={(url) => setMediaText((v) => (v.split("\n").map((u) => u.trim()).includes(url) ? v : [v.trim(), url].filter(Boolean).join("\n")))} />
+            <div className="space-y-2">
             <label className="block space-y-2">
               <span className="text-sm font-medium">Post text</span>
               <Textarea
@@ -866,8 +876,11 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                 placeholder="Share an update from your business…"
               />
             </label>
+            <TextActions businessId={businessId} enabled={canWrite} text={text} onText={setText} />
+            </div>
             {[...new Set([...destinations.map((d) => d.platform), ...(gbpOn && gbpLinked ? ["gbp"] : [])])].map((p) => (
-              <label className="block space-y-1" key={p}>
+              <div className="space-y-1.5" key={p}>
+              <label className="block space-y-1">
                 <span className="flex items-center gap-1.5 text-sm">
                   <NetworkIcon platform={p} /> {p === "gbp" ? "Google Business Profile" : networkName(p)} text tweak · {p === "gbp" ? `${[...(tweaks[p] ?? text)].length}/1500 characters` : characterCount(p, tweaks[p] ?? text)}
                 </span>
@@ -880,6 +893,8 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                 />
                 {p === "x" && <XPreview text={tweaks[p] ?? text} />}
               </label>
+              <TextActions businessId={businessId} enabled={canWrite} platform={p === "gbp" ? undefined : p} text={tweaks[p] ?? text} onText={(next) => setTweaks((old) => ({ ...old, [p]: next }))} />
+              </div>
             ))}
             <label className="block space-y-2">
               <span className="text-sm font-medium">Public media URLs (one per line, up to 10)</span>
@@ -1050,6 +1065,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
             {/* Approve / cancel act on drafts and scheduled posts; Analytics and Inbox list published posts only. */}
             {!publishedView && <>
             <div className="flex flex-wrap gap-2">
+              {!all && view === "posts" && <ImportPosts businessId={businessId} destinations={withoutLegacyTikTok(data?.defaults || [])} accounts={accounts} disabled={!!setupProblem} onDone={() => void refetch()} />}
               <GooglePill size="sm" onClick={() => setSelected((old) => ({ ...old, ...Object.fromEntries(queuePosts.filter((p: any) => ["draft", "queued"].includes(p.state)).map((p: any) => [p.id, p.business_name || "Legacy / unassigned"])) }))} label="Select this page of posts" />
               <GooglePill size="sm" disabled={!selectedPosts.length} onClick={() => { setSelected({}); setBulkFailed([]); }} label="Clear selection" testId="button-clear-selection" />
               <GooglePill size="sm" disabled={!selectedPosts.length || selectedPosts.length > 100 || mutation.isPending || selectedDirty > 0} onClick={() => mutation.mutate({ path: "/posts/bulk-action", body: { ids: selectedPosts, action: "approve" }, success: "Selected drafts approved" })} label="Approve selected drafts" />
