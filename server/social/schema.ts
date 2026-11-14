@@ -1,4 +1,5 @@
 import { ensureNativeSchema } from "./native";
+import { ensureSocialExtrasSchema } from "./extras-schema";
 import { pool } from "../db";
 export async function ensureSocialSchema() {
   await pool.query(`
@@ -62,4 +63,5 @@ export async function ensureSocialSchema() {
     CREATE INDEX IF NOT EXISTS social_log_owner ON social_log(user_id,business_id,created_at DESC);
   `);
   await ensureNativeSchema();
+  await ensureSocialExtrasSchema();
 }

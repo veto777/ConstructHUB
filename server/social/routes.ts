@@ -44,6 +44,7 @@ import { accountStats, postStats, comments as postComments, addComment, replyCom
 import { putToR2Key } from "../r2";
 import { registerDeletionRoutes } from "./deletion";
 import { registerTikTokWebhook } from "./tiktok-webhook";
+import { registerSocialExtras } from "./extra-routes";
 import express from "express";
 // Curated, field-specific messages. Raw Zod text is never echoed; custom
 // refinements (written for people) pass through as-is.
@@ -533,4 +534,6 @@ export function registerSocialRoutes(
     if (!r.rowCount) throw new SocialError("Source not found", 404);
     res.json({ ok: true });
   });
+  // Writing help, "Import posts" and outbound webhooks (./extra-routes.ts).
+  registerSocialExtras(route);
 }
