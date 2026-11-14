@@ -61,6 +61,27 @@ export async function ensureSocialSchema() {
       detail text, created_at timestamptz NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS social_log_owner ON social_log(user_id,business_id,created_at DESC);
+    -- The posting schedule of a business (./queue.ts; the shape is shared/social-queue.ts): weekday → times, in its own timezone.
+    CREATE TABLE IF NOT EXISTS social_slots (
+      business_id integer PRIMARY KEY REFERENCES business_locations(id) ON DELETE CASCADE,
+      user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE, schedule jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS social_posts_slot ON social_posts(user_id,business_id,scheduled_at) WHERE state='queued';
+    -- A published post's numbers as its network gave them, one row per post per day (./metrics.ts writes, ./analytics.ts reads the latest).
+    CREATE TABLE IF NOT EXISTS social_post_metrics (
+      post_id uuid NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE, captured_on date NOT NULL, captured_at timestamptz NOT NULL DEFAULT now(),
+      views integer, likes integer, comments integer, shares integer, saves integer, reach integer, note text, PRIMARY KEY(post_id,captured_on)
+    );
+    -- When a post's numbers were last asked for, and its comment count with the time it last went up (the Inbox sorts and counts by these).
+    ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS metrics_checked_at timestamptz;
+    ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS comments_count integer;
+    ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS comments_at timestamptz;
+    CREATE INDEX IF NOT EXISTS social_posts_metrics_due ON social_posts(metrics_checked_at) WHERE state='published';
+    -- Inbox: how many of a post's comments each user had seen when they last opened it.
+    CREATE TABLE IF NOT EXISTS social_inbox_seen (
+      user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE, post_id uuid NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE,
+      seen_comments integer NOT NULL DEFAULT 0, seen_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(user_id,post_id)
+    );
   `);
   await ensureNativeSchema();
   await ensureSocialOAuthStateSchema();

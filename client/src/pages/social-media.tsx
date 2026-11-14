@@ -35,6 +35,9 @@ import { YouTubePostPanel, youtubeProblem } from "@/components/social-youtube-po
 import { SocialConnect } from "@/components/social-connect";
 import { SocialAccountStats, SocialPostInsights } from "@/components/social-insights";
 import { SocialLogs } from "@/components/social-logs";
+import { PostingSchedulePanel, QueueNextSlots } from "@/components/social-queue";
+import { SocialAnalytics, SocialNetworkPerformance } from "@/components/social-analytics";
+import { SocialInbox } from "@/components/social-inbox";
 import { SocialAccountsTable, SocialReconnectBanner } from "@/components/social-accounts";
 import { useLocation } from "wouter";
 import { ToolBarSlot } from "@/components/tool/shell";
@@ -106,12 +109,12 @@ type Account = {
 /** Each view's title and line (the views: components/social-tool/nav.ts). */
 const VIEW_HEAD: Record<SocialView, [string, string]> = {
   overview: ["Overview", "This week, what is coming up, and how your accounts are doing."],
-  calendar: ["Calendar", "Every post by day. Times are in your browser's timezone."],
+  calendar: ["Calendar", "Every post by day, and the times your queued posts go out. The week is in your browser's timezone."],
   compose: ["New post", "Write once — every chosen account gets its own version."],
   posts: ["Posts", "Drafts, scheduled, published and failed posts, newest first."],
   logs: ["Logs", "Everything that happened to your posts and accounts, newest first."],
-  analytics: ["Analytics", "Followers, reach and engagement for each connected account, and your published posts."],
-  inbox: ["Inbox", "Comments on your published posts. Open Comments on a post to reply, hide or delete."],
+  analytics: ["Analytics", "How your posts did: views, likes, comments and shares, by network and by post."],
+  inbox: ["Inbox", "Comments on your published posts. Pick a post to reply, hide or delete."],
   accounts: ["Accounts", "Connect your social accounts and choose where posts go."],
   auto: ["Auto mode", "Let ConstructHUB write posts for you on a schedule, as drafts or straight to your accounts."],
   guides: ["Guides", "Step-by-step help for Social Media."],
@@ -286,9 +289,9 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
   const businessSummary = [...businessCounts.entries()].map(([name, n]) => `${name} (${n})`).join(", ");
   // Which section the view shows; the all-clients view has only the calendar and the posts.
   const [, navigate] = useLocation();
-  const VIEW_TAB: Record<SocialView, string> = { overview: "overview", calendar: "calendar", compose: "compose", posts: "queue", logs: "logs", analytics: "queue", inbox: "queue", accounts: "accounts", auto: "auto", guides: "guides" };
+  const VIEW_TAB: Record<SocialView, string> = { overview: "overview", calendar: "calendar", compose: "compose", posts: "queue", logs: "logs", analytics: "analytics", inbox: "inbox", accounts: "accounts", auto: "auto", guides: "guides" };
   // All clients: the calendar, posts, logs, inbox and analytics lists and the guides cover every business; the rest need one.
-  const tab = all ? (view === "calendar" ? "calendar" : view === "guides" ? "guides" : view === "logs" ? "logs" : ["posts", "inbox", "analytics"].includes(view) ? "queue" : "one-business") : VIEW_TAB[view];
+  const tab = all ? (view === "calendar" ? "calendar" : view === "guides" ? "guides" : view === "logs" ? "logs" : view === "posts" ? "queue" : view === "inbox" || view === "analytics" ? view : "one-business") : VIEW_TAB[view];
   const setTab = (v: string) => navigate(socialHref(v === "queue" ? "posts" : (v as SocialView), all ? "all" : String(businessId)));
   // Posts: the menu's All / Drafts / Scheduled / Published / Failed is ?state=; Inbox and Analytics list published posts.
   const [stateParam] = useUrlParam("state");
@@ -577,6 +580,47 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
       submittingRef.current = false;
     }
   }
+  // "Add to queue": the post takes the next free time of the business's posting schedule (Calendar → Posting schedule;
+  // server/social/queue.ts). The request id is kept while the composition is unchanged, so pressing again after a lost
+  // answer returns the same queued posts instead of taking a second time. Google's copy follows at the same time.
+  const queueRequest = useRef({ sig: "", id: "" });
+  const [queueProblem, setQueueProblem] = useState("");
+  async function addToQueue() {
+    if (submittingRef.current || accountId === null || error || !businessId || !liveDestinations.length || setupProblem) return;
+    submittingRef.current = true;
+    setQueueProblem("");
+    try {
+      const content = { text, tweaks, destinations: liveDestinations, mediaUrls: urls() };
+      const sig = JSON.stringify(content);
+      if (queueRequest.current.sig !== sig) queueRequest.current = { sig, id: crypto.randomUUID() };
+      const result = await mutation.mutateAsync({ path: "/queue/add", success: false, body: { requestId: queueRequest.current.id, ...content } });
+      let gbpQueued = false;
+      if (gbpOn && gbpLinked && result.scheduledTime) {
+        try { await (await apiRequest("POST", `/api/gbp/content/${businessId}/queue`, gbpQueueBody(result.scheduledTime))).json(); gbpQueued = true; }
+        catch (e) { toast({ title: "Queued for social, but not for Google", description: `${apiErrorMessage(e)} Schedule the Google post yourself for the same time.`, variant: "destructive" }); }
+      }
+      queueRequest.current = { sig: "", id: "" };
+      setGbpRequestKey(crypto.randomUUID()); setGbpOn(false); setGbpPhotoId("");
+      saveComposerDraft(accountId, businessKey, { text: "", tweaks: {}, mediaText: "", schedule: "", destinations: [] });
+      restoredRef.current = false;
+      setText(""); setTweaks({}); setMediaText(""); setSchedule("");
+      setDestinations(withoutLegacyTikTok(data?.defaults || []));
+      const count = content.destinations.length + (gbpQueued ? 1 : 0);
+      toast({
+        title: "Added to the queue",
+        description: `Goes out ${new Date(result.scheduledTime).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · ${count} destination${count === 1 ? "" : "s"}. Move it in Calendar if you want another time.`,
+      });
+      setLatestPosts(result.posts || []);
+      setOffset(0); setPostSearch(""); setPostState(""); setPostPlatform(""); setCalendarDate("");
+      setTab("queue");
+    } catch (e) {
+      // No posting schedule, or no free time in it: said next to the button, with the way to fix it.
+      if (e instanceof Error && /^409:/.test(e.message) && /posting schedule/i.test(e.message)) setQueueProblem(apiErrorMessage(e));
+    } finally {
+      submittingRef.current = false;
+    }
+  }
+  const queueBlocker = postBlocker || (!socialChosen ? "The queue is for social accounts: choose at least one above." : schedule ? "You set a time above. Clear it to use the queue, or choose Schedule post." : "");
   async function attachLibraryPhoto(url: string) {
     setUploading(true);
     try {
@@ -661,12 +705,23 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
       {!all && tab === "overview" && <SocialReconnectBanner businessId={businessId} business={String(businessId)} />}
       {!all && tab === "overview" && <SocialOverview business={String(businessId)} businessId={businessId} accounts={accounts} />}
       {!all && tab === "overview" && <SocialWeek businessId={businessId} all={false} business={String(businessId)} />}
+      {/* Overview: the last 7 days by network (components/social-analytics.tsx) and the next free posting times (components/social-queue.tsx). */}
+      {!all && tab === "overview" && businessId && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <SocialNetworkPerformance businessId={businessId} business={String(businessId)} />
+          <QueueNextSlots businessId={businessId} business={String(businessId)} />
+        </div>
+      )}
       {tab === "one-business" && (
         <Notice tone="info" title={`Choose one ${businessWord()}`} testId="notice-social-one-business" action={<OpenOneBusiness view={view} />}>
           {view === "compose" ? `Posts are written for one ${businessWord()} at a time.` : view === "auto" ? `Auto mode is set for each ${businessWord()}.` : view === "accounts" ? `Accounts are connected for each ${businessWord()}.` : `This view is for one ${businessWord()} at a time.`} Pick it in the {businessWord("one", true)} menu above.
         </Notice>
       )}
       {tab === "calendar" && <SocialWeek full businessId={businessId} all={all} business={all ? "all" : String(businessId)} />}
+      {tab === "calendar" && !all && businessId && <PostingSchedulePanel businessId={businessId} platforms={Array.from(new Set(accounts.map((a) => (a.platform === "twitter" ? "x" : a.platform))))} />}
+      {tab === "analytics" && <SocialAnalytics businessId={businessId} business={all ? "all" : String(businessId)} all={all} />}
+      {tab === "analytics" && <p className="text-sm g-text-2">Every published post&rsquo;s own numbers, and deleting a post from its network, are under <Link className="g-link" href={socialHref("posts", all ? "all" : String(businessId), { state: "published" })}>Posts → Published</Link>.</p>}
+      {tab === "inbox" && <SocialInbox businessId={businessId} business={all ? "all" : String(businessId)} all={all} accounts={all ? [] : accounts} />}
       {!all && tab === "accounts" && data?.native && (
         <SocialConnect via="native" blueskyAuth={data.native.blueskyAuth} businessId={businessId} networks={data.native.networks} accounts={data?.provider === "native" ? accounts : []} connected={data?.provider === "native" && !!data?.connected} />
       )}
@@ -975,6 +1030,16 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                 onClick={() => void submit(false)}
                 label={schedule ? "Schedule post" : "Post now"}
               />
+              {/* The next free time of the posting schedule (Calendar → Posting schedule), without picking one here. */}
+              {!all && (
+                <GooglePill
+                  testId="button-add-to-queue"
+                  disabled={!!queueBlocker || mutation.isPending}
+                  title={queueBlocker || "Send this post at the next free time in your posting schedule"}
+                  onClick={() => void addToQueue()}
+                  label="Add to queue"
+                />
+              )}
               <GooglePill
                 disabled={!!draftOnlyBlocker || mutation.isPending}
                 title={draftOnlyBlocker || undefined}
@@ -984,6 +1049,11 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
               {postBlocker && !setupProblem && (
                 <span className="text-sm g-text-2 break-all">
                   {postBlocker}
+                </span>
+              )}
+              {queueProblem && !postBlocker && (
+                <span className="basis-full text-sm text-destructive" role="alert" data-testid="text-queue-problem">
+                  {queueProblem} <Link className="g-link" href={socialHref("calendar", String(businessId))} data-testid="link-queue-set-schedule">Open the posting schedule</Link>
                 </span>
               )}
             </div>

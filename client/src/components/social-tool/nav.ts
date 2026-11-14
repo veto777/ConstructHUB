@@ -4,6 +4,8 @@
  * business (?business=) carries from view to view. The views are pages/social-media.tsx`s own sections.
  */
 import { BarChart3, BookOpenText, Bot, CalendarDays, FileText, Inbox, LayoutDashboard, PenSquare, ScrollText, Users } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/queryClient";
 import type { ToolNavCtx, ToolShellConfig } from "@/components/tool/shell";
 
 export const SOCIAL_VIEWS = ["overview", "calendar", "compose", "posts", "logs", "analytics", "inbox", "accounts", "auto", "guides"] as const;
@@ -50,4 +52,15 @@ export function socialNav(): ToolShellConfig {
       tool("guides", "Guides", BookOpenText, undefined, true),
     ],
   };
+}
+
+/**
+ * The number beside Inbox in the menu: published posts with comments this user has not opened (GET /api/social/inbox/unread;
+ * the Inbox itself is components/social-inbox.tsx). Kept here, not with the Inbox, so the app's frame does not load the page's code for it.
+ */
+export function useInboxUnread(businessId: number | null, enabled = true) {
+  return useQuery<{ unread: number }>({
+    queryKey: ["/api/social", "inbox-unread", businessId], enabled, retry: false, refetchInterval: 5 * 60_000, staleTime: 60_000,
+    queryFn: async () => (await apiRequest("GET", `/api/social/inbox/unread${businessId ? `?businessId=${businessId}` : ""}`)).json(),
+  });
 }

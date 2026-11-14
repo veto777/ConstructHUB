@@ -9,12 +9,12 @@
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { InToolShell } from "@/components/tool/in-shell";
-import { Link } from "wouter";
+import { Link, useSearch } from "wouter";
 import { CHLogo } from "@/components/ch-logo";
 import { useSidebar } from "@/components/ui/sidebar";
 import { ToolShell, type ToolShellConfig } from "@/components/tool/shell";
 import { AllTools } from "@/components/seo-tool/layout";
-import { socialNav } from "@/components/social-tool/nav";
+import { socialNav, useInboxUnread } from "@/components/social-tool/nav";
 import { websiteNav } from "@/components/website-tool/nav";
 import { trafficNav } from "@/components/traffic-tool/nav";
 import { competitorsNav } from "@/components/competitors-tool/nav";
@@ -56,6 +56,9 @@ export function ProductToolLayout({ config: fullConfig, actions, banner, footer,
   const { data: me } = useQuery<{ isPlatformAdmin?: boolean } | null>({ queryKey: ["/api/auth/me"] });
   const admin = me?.isPlatformAdmin === true;
   const config = admin || !fullConfig.tools.some((t) => t.adminOnly) ? fullConfig : { ...fullConfig, tools: fullConfig.tools.filter((t) => !t.adminOnly) };
+  // Social Media: the number beside Inbox is the posts with comments nobody here has opened yet (components/social-inbox.tsx).
+  const socialBusiness = new URLSearchParams(useSearch()).get("business");
+  const inboxUnread = useInboxUnread(socialBusiness && /^[1-9]\d*$/.test(socialBusiness) ? Number(socialBusiness) : null, config.key === "social" && !!me);
   // ConstructHUB Social on its own host: the Social suite is the whole app. Its own wordmark, and no "All tools"
   // drawer — there is nothing else to open there.
   if (isSocialSite()) {
@@ -63,7 +66,7 @@ export function ProductToolLayout({ config: fullConfig, actions, banner, footer,
       <InToolShell.Provider value>
       <ToolShell config={config} testId={`${config.key}-tool-shell`}
         brand={<Link href="/social-media" aria-label={`${SOCIAL_PRODUCT_NAME} home`} title={`${SOCIAL_PRODUCT_NAME} home`} data-testid="link-tool-home" className="inline-flex items-center gap-1.5"><CHLogo height={26} /><span className="text-[15px] font-bold tracking-tight" data-testid="text-social-wordmark">Social</span></Link>}
-        actions={actions} banner={banner} footer={footer}>
+        actions={actions} banner={banner} footer={footer} badges={{ inbox: inboxUnread.data?.unread || undefined }}>
         {children}
       </ToolShell>
       </InToolShell.Provider>
@@ -74,7 +77,7 @@ export function ProductToolLayout({ config: fullConfig, actions, banner, footer,
     <ToolShell config={config} testId={`${config.key}-tool-shell`}
       brand={<Link href="/" aria-label="ConstructHUB home" title="ConstructHUB home" data-testid="link-tool-home"><CHLogo height={26} /></Link>}
       allToolsNote={`Everything else in ConstructHUB. ${config.label} stays where you left it.`} allTools={(close) => <AllTools close={close} />} onAllToolsPhone={() => setOpenMobile(true)}
-      actions={actions} banner={banner} footer={footer}>
+      actions={actions} banner={banner} footer={footer} badges={config.key === "social" ? { inbox: inboxUnread.data?.unread || undefined } : undefined}>
       {children}
     </ToolShell>
     </InToolShell.Provider>
