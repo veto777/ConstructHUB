@@ -24,6 +24,7 @@ export const LOG_ACTIONS: Record<string, string> = {
   "post.retried": "Retry", "post.deleted": "Post deleted", "post.submit": "Sent to the network", "post.published": "Published",
   "post.failed": "Failed", "post.uncertain": "Unconfirmed", "post.deferred": "Held back", "post.status_check": "Status check",
   "post.deleted_on_network": "Deleted on the network",
+  "post.rescheduled": "Post moved", "queue.schedule_saved": "Posting schedule saved",
   "account.connected": "Account connected", "account.disconnected": "Account disconnected", "account.needs_reconnect": "Needs reconnecting",
   "account.token_refresh_failed": "Sign-in refresh failed",
   "comment.added": "Comment added", "comment.replied": "Comment replied", "comment.hidden": "Comment hidden", "comment.unhidden": "Comment shown again",

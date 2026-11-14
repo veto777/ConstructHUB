@@ -4,6 +4,7 @@
  *
  *   SocialAccountStats   one tile per connected account: followers, and reach / views / engagement over 7 or 28 days
  *   SocialPostInsights   on a published post: likes, comments, shares, views; its comments (add, reply, hide, delete); delete the post
+ *   PostComments         the comments thread itself (the Inbox's right pane, components/social-inbox.tsx, shows it too)
  */
 import { useState } from "react";
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -149,7 +150,8 @@ export function SocialPostInsights({ post }: { post: any }) {
   );
 }
 
-function PostComments({ base, scope, postId }: { base: string; scope: string; postId: string }) {
+/** A post's comments with add / reply / hide / delete. `onOwnComment` fires after the user's own comment or reply went out (the Inbox counts it as seen). */
+export function PostComments({ base, scope, postId, onOwnComment }: { base: string; scope: string; postId: string; onOwnComment?: () => void }) {
   const { toast } = useToast();
   const [draft, setDraft] = useState("");
   const qc = useQueryClient();
@@ -170,7 +172,7 @@ function PostComments({ base, scope, postId }: { base: string; scope: string; po
       if (a.kind === "hide") return (await apiRequest("POST", `${path}/hide${scope}`, { hidden: a.hidden })).json();
       return (await apiRequest("DELETE", `${path}${scope}`)).json();
     },
-    onSuccess: (_d, a) => { refresh(); toast({ title: a.kind === "add" ? "Comment posted" : a.kind === "reply" ? "Reply posted" : a.kind === "hide" ? (a.hidden ? "Comment hidden" : "Comment shown") : "Comment deleted" }); },
+    onSuccess: (_d, a) => { refresh(); if (a.kind === "add" || a.kind === "reply") onOwnComment?.(); toast({ title: a.kind === "add" ? "Comment posted" : a.kind === "reply" ? "Reply posted" : a.kind === "hide" ? (a.hidden ? "Comment hidden" : "Comment shown") : "Comment deleted" }); },
     onError: (e) => toast({ title: "That didn't work", description: apiErrorMessage(e), variant: "destructive" }),
   });
   if (list.isLoading) return <p className="text-sm g-text-2">Loading comments…</p>;
