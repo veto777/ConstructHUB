@@ -43,6 +43,10 @@ import { putToR2Key } from "../r2";
 import { registerDeletionRoutes } from "./deletion";
 import { registerTikTokWebhook } from "./tiktok-webhook";
 import express from "express";
+import { claimOAuthState, handOffOAuthState, requestWithPending, type OAuthStateKind } from "./oauth-state";
+import { accountCapMessage, assertAccountRoom, connectedAccountCount, trimOverCap } from "./account-cap";
+import { getEntitlements } from "../entitlements";
+import { tenantFor } from "./outstand";
 // Curated, field-specific messages. Raw Zod text is never echoed; custom
 // refinements (written for people) pass through as-is.
 const fieldMessages: Record<string, string> = {
@@ -239,32 +243,83 @@ export function registerSocialRoutes(
   registerDeletionRoutes(app);
   // TikTok's webhooks (signed with the client secret; no session — server/social/tiktok-webhook.ts).
   registerTikTokWebhook(app);
+  // A ConstructHUB Social plan caps the connected accounts (./account-cap.ts; platform plans and admins are not capped).
+  // A reconnect of an account already held always fits, so the cap is settled after a sign-in: an account that put
+  // the plan over its number is removed again, the stored list is refreshed, and the customer is told why.
+  const overCap = async (id: number, businessId: number | null): Promise<string | null> => {
+    if (!(await trimOverCap(id))) return null;
+    await nativeRefresh(id, businessId).catch(() => {});
+    const ent = await getEntitlements(id);
+    return accountCapMessage(ent.socialAccountsLimit ?? 0, await connectedAccountCount(id), ent.social?.plan ?? null);
+  };
+  const refuseOverCap = async (id: number, businessId: number | null) => {
+    const message = await overCap(id, businessId);
+    if (message) throw new SocialError(message, 403);
+  };
+  /**
+   * A network's callback. A sign-in started on the social host has its pending state in a database row and no
+   * session on this host: the row is taken once (./oauth-state.ts), the callback runs as the user who started it,
+   * and the browser goes back to that social host. Any other sign-in is the session's, as before.
+   */
+  const oauthCallback = (kind: OAuthStateKind, run: (req: any, userId: number) => Promise<string>) => async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    const settle = async (userId: number, back: string) => {
+      const business = /[?&]business=(\d+)/.exec(back)?.[1];
+      if (!/[?&]connected=/.test(back) || !(await overCap(userId, business ? Number(business) : null))) return back;
+      return `/social-media/accounts?business=${business ?? "all"}&connect_error=limit`;
+    };
+    const claimed = await claimOAuthState(req, res, kind);
+    if (claimed) {
+      res.setHeader("Referrer-Policy", "no-referrer");
+      if (!claimed.ok) {
+        if (!claimed.origin) return void res.status(400).json({ message: "This sign-in link is no longer valid. Start again from the Accounts tab." });
+        return res.redirect(302, `${claimed.origin}/social-media/accounts?connect_error=expired`);
+      }
+      const back = await run(requestWithPending(req, kind, claimed.pending), claimed.userId);
+      return res.redirect(302, `${claimed.origin}${await settle(claimed.userId, back)}`);
+    }
+    const user = auth(req, res); if (!user) return;
+    res.redirect(302, await settle(user.id, await run(req, user.id)));
+  };
   // ConstructHUB Direct (server/social/native.ts): our own apps on each network.
   route("post", "/native/connect", async (req, res, id, businessId) => {
     const { network } = z.object({ network: z.string().min(2).max(20) }).strict().parse(req.body);
     if (!nativeNetworksFor(req.user).includes(network)) throw new SocialError("That network can't be connected here yet");
-    res.json(await nativeConnectUrl(id, businessId, network, req));
+    await assertAccountRoom(id, 0);
+    const started = await nativeConnectUrl(id, businessId, network, req);
+    // On the social host the pending sign-in moves to its database row (./oauth-state.ts); elsewhere the session keeps it.
+    await handOffOAuthState(req, res, "native");
+    res.json(started);
   });
   // Bluesky has no sign-in page: the handle and an app password (bsky.app/settings/app-passwords) open the session
   // here. The password is sent to Bluesky once and never stored; the session tokens are (docs/social-apps/bluesky.md).
   route("post", "/native/bluesky/login", async (req, res, id, businessId) => {
     const { handle, appPassword } = z.object({ handle: z.string().trim().min(3).max(260), appPassword: z.string().trim().min(16).max(40) }).strict().parse(req.body);
     if (!nativeNetworksFor(req.user).includes("bluesky")) throw new SocialError("That network can't be connected here yet");
-    res.json(await nativeBlueskyLogin(id, businessId, handle, appPassword, req));
+    await assertAccountRoom(id, 0);
+    const connected = await nativeBlueskyLogin(id, businessId, handle, appPassword, req);
+    await refuseOverCap(id, businessId);
+    res.json(connected);
   });
   // "Sign in with Bluesky" (OAuth): the handle is all we need up front — we discover the account's server and send the
   // customer there to approve; they come back through /api/social/bluesky/callback (docs/social-apps/bluesky.md).
   route("post", "/native/bluesky/connect", async (req, res, id, businessId) => {
     const { handle } = z.object({ handle: z.string().trim().min(3).max(260) }).strict().parse(req.body);
     if (!nativeNetworksFor(req.user).includes("bluesky")) throw new SocialError("That network can't be connected here yet");
-    res.json(await nativeBlueskyConnectUrl(id, businessId, handle, req));
+    await assertAccountRoom(id, 0);
+    const started = await nativeBlueskyConnectUrl(id, businessId, handle, req);
+    await handOffOAuthState(req, res, "bluesky");
+    res.json(started);
   });
   // Mastodon: the customer names their server; ConstructHUB registers there and sends them to its sign-in
   // (docs/social-apps/mastodon.md). They come back through /api/social/native/mastodon/callback.
   route("post", "/native/mastodon/connect", async (req, res, id, businessId) => {
     const { server } = z.object({ server: z.string().trim().min(3).max(260) }).strict().parse(req.body);
     if (!nativeNetworksFor(req.user).includes("mastodon")) throw new SocialError("That network can't be connected here yet");
-    res.json(await nativeMastodonConnectUrl(id, businessId, server, req));
+    await assertAccountRoom(id, 0);
+    const started = await nativeMastodonConnectUrl(id, businessId, server, req);
+    await handOffOAuthState(req, res, "mastodon");
+    res.json(started);
   });
   route("post", "/native/refresh", async (_req, res, id, businessId) => res.json(await nativeRefresh(id, businessId)));
   // Stats, comments and deleting (./insights.ts) — for accounts connected through ConstructHUB Direct, admins only
@@ -333,37 +388,24 @@ export function registerSocialRoutes(
   route("get", "/native/pending/:session", async (req, res, id, businessId) => res.json(await nativePending(id, businessId, z.string().regex(/^[\w-]{20,64}$/).parse(req.params.session))));
   route("post", "/native/pending/:session/finalize", async (req, res, id, businessId) => {
     const { pageIds } = z.object({ pageIds: z.array(z.string().regex(/^\d{1,40}$/)).min(1).max(50) }).strict().parse(req.body);
-    res.json(await nativeFinalize(id, businessId, z.string().regex(/^[\w-]{20,64}$/).parse(req.params.session), pageIds, req));
+    await assertAccountRoom(id, pageIds.length, { tenant: tenantFor(id, businessId), externalIds: pageIds });
+    const connected = await nativeFinalize(id, businessId, z.string().regex(/^[\w-]{20,64}$/).parse(req.params.session), pageIds, req);
+    await refuseOverCap(id, businessId);
+    res.json(connected);
   });
   // Back from the network's sign-in (ungated: an in-flight sign-in always lands; the session state proves it is ours).
-  app.get("/api/social/native/callback", async (req: Request, res: Response) => {
-    const user = auth(req, res); if (!user) return;
-    res.setHeader("Cache-Control", "no-store");
-    res.redirect(302, await nativeCallback(req, user.id));
-  });
+  app.get("/api/social/native/callback", oauthCallback("native", (req, userId) => nativeCallback(req, userId)));
   // Instagram login, Threads, TikTok, X, Pinterest, Reddit and Tumblr come back here (each registered as its app's redirect URI).
   for (const [path, api] of [["instagram", "ig_login"], ["threads", "threads"], ["tiktok", "tiktok"], ["x", "x"], ["pinterest", "pinterest"], ["reddit", "reddit"], ["tumblr", "tumblr"]] as const) {
-    app.get(`/api/social/native/${path}/callback`, async (req: Request, res: Response) => {
-      const user = auth(req, res); if (!user) return;
-      res.setHeader("Cache-Control", "no-store");
-      res.redirect(302, await nativeNetCallback(req, user.id, api));
-    });
+    app.get(`/api/social/native/${path}/callback`, oauthCallback("native", (req, userId) => nativeNetCallback(req, userId, api)));
   }
   // Back from the customer's own Mastodon server (the app we registered there names this redirect URI).
-  app.get("/api/social/native/mastodon/callback", async (req: Request, res: Response) => {
-    const user = auth(req, res); if (!user) return;
-    res.setHeader("Cache-Control", "no-store");
-    res.redirect(302, await nativeMastodonCallback(req, user.id));
-  });
+  app.get("/api/social/native/mastodon/callback", oauthCallback("mastodon", (req, userId) => nativeMastodonCallback(req, userId)));
   // AT Protocol OAuth: the client-metadata document (its URL is the client_id) and the app's public key, both public.
   app.get("/api/social/bluesky/client-metadata.json", (_req: Request, res: Response) => { res.setHeader("Cache-Control", "public, max-age=300"); res.json(blueskyClientMetadata()); });
   app.get("/api/social/bluesky/jwks.json", (_req: Request, res: Response) => { res.setHeader("Cache-Control", "public, max-age=300"); res.json(blueskyJwks()); });
   // Back from "Sign in with Bluesky" (the redirect_uri in the client metadata).
-  app.get("/api/social/bluesky/callback", async (req: Request, res: Response) => {
-    const user = auth(req, res); if (!user) return;
-    res.setHeader("Cache-Control", "no-store");
-    res.redirect(302, await nativeBlueskyOauthCallback(req, user.id));
-  });
+  app.get("/api/social/bluesky/callback", oauthCallback("bluesky", (req, userId) => nativeBlueskyOauthCallback(req, userId)));
   // The composer's file goes through us to our storage; the networks fetch it from its public address.
   app.put("/api/social/native/upload/:token", (req: Request, res: Response, next: () => void) => { if (auth(req, res)) next(); },
     express.raw({ type: () => true, limit: NATIVE_UPLOAD_MAX_BYTES }), async (req: Request, res: Response) => {

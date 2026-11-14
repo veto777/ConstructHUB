@@ -100,7 +100,7 @@ export function SocialConnect({ businessId, networks, accounts, connected, via =
   const [connectError, setConnectError] = useUrlParam("connect_error");
   useEffect(() => {
     if (!connectError) return;
-    const why: Record<string, string> = { expired: "That sign-in link expired. Start again.", cancelled: "The sign-in was cancelled.", failed: "The network didn't let us read your pages. Start again, and allow every permission it asks for." };
+    const why: Record<string, string> = { expired: "That sign-in link expired. Start again.", cancelled: "The sign-in was cancelled.", failed: "The network didn't let us read your pages. Start again, and allow every permission it asks for.", limit: "Your plan's connected accounts are all in use. Remove an account you no longer use, or move to a bigger plan in Settings." };
     toast({ title: "Not connected", description: why[connectError] ?? why.failed, variant: "destructive" });
     setConnectError(null);
   }, [connectError]); // eslint-disable-line react-hooks/exhaustive-deps

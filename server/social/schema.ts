@@ -1,4 +1,5 @@
 import { ensureNativeSchema } from "./native";
+import { ensureSocialOAuthStateSchema } from "./oauth-state";
 import { pool } from "../db";
 export async function ensureSocialSchema() {
   await pool.query(`
@@ -52,4 +53,5 @@ export async function ensureSocialSchema() {
     CREATE INDEX IF NOT EXISTS social_business_owner ON social_business_config(user_id,business_id);
   `);
   await ensureNativeSchema();
+  await ensureSocialOAuthStateSchema();
 }
