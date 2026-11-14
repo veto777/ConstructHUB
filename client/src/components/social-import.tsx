@@ -1,8 +1,8 @@
 /**
  * Posts → "Import posts": upload a CSV file of posts (or paste it), see every row checked before anything is saved,
- * then create them as drafts or schedule the ones that have a date — up to 500 at a time. The server reads the file
- * (server/social/import-csv.ts) and creates each row the way the composer would, so a row a network would refuse is
- * named with its row number and the rest still go in.
+ * then create them as drafts, schedule the ones that have a date, or add each to the posting schedule's next free
+ * times — up to 500 at a time. The server reads the file (server/social/import-csv.ts) and creates each row the way
+ * the composer would, so a row a network would refuse is named with its row number and the rest still go in.
  *
  * Dates without a timezone are read in the brand's timezone (Auto mode's setting), shown here and changeable.
  * Posts go to the accounts mapped to this business; a row's own "networks" column narrows that.
@@ -41,7 +41,7 @@ export function ImportPosts({ businessId, destinations, accounts, disabled, onDo
   const [open, setOpen] = useState(false);
   const [csv, setCsv] = useState(""), [fileName, setFileName] = useState(""), [pasting, setPasting] = useState(false);
   const [timezone, setTimezone] = useState("");
-  const [mode, setMode] = useState<"draft" | "schedule">("draft");
+  const [mode, setMode] = useState<"draft" | "schedule" | "queue">("draft");
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [problem, setProblem] = useState("");
   const file = useRef<HTMLInputElement>(null);
@@ -82,7 +82,9 @@ export function ImportPosts({ businessId, destinations, accounts, disabled, onDo
             <div className="space-y-3" data-testid="import-result">
               <Notice tone={done.created ? "success" : "danger"} testId="notice-import-result">
                 {done.created
-                  ? `${done.created} post${done.created === 1 ? "" : "s"} imported: ${done.results.filter((r) => r.state === "scheduled").length} scheduled, ${done.results.filter((r) => r.state === "draft").length} saved as drafts.`
+                  ? `${done.created} post${done.created === 1 ? "" : "s"} imported: ${([["queued", "added to the queue"], ["scheduled", "scheduled"], ["draft", "saved as drafts"]] as const)
+                      .map(([s, label]) => { const n = done.results.filter((r) => r.state === s).length; return n ? `${n} ${label}` : ""; })
+                      .filter(Boolean).join(", ")}.`
                   : "No posts were imported."}
                 {done.failed > 0 && ` ${done.failed} row${done.failed === 1 ? " was" : "s were"} skipped — fix ${done.failed === 1 ? "it" : "them"} in your file and import just ${done.failed === 1 ? "that row" : "those rows"}.`}
               </Notice>
@@ -93,7 +95,7 @@ export function ImportPosts({ businessId, destinations, accounts, disabled, onDo
               )}
               <DialogFooter>
                 <GooglePill label="Import another file" onClick={reset} />
-                <GooglePill variant="solid" label="Open drafts" href={socialHref("posts", String(businessId), { state: "draft" })} onClick={() => setOpen(false)} testId="link-import-drafts" />
+                <GooglePill variant="solid" label={mode === "queue" ? "Open scheduled posts" : "Open drafts"} href={socialHref("posts", String(businessId), { state: mode === "queue" ? "queued" : "draft" })} onClick={() => setOpen(false)} testId="link-import-drafts" />
               </DialogFooter>
             </div>
           ) : (
@@ -134,6 +136,8 @@ export function ImportPosts({ businessId, destinations, accounts, disabled, onDo
                       <legend className="text-sm font-medium">What to do with them</legend>
                       <label className="flex items-center gap-2 text-sm"><input type="radio" name="import-mode" checked={mode === "draft"} onChange={() => setMode("draft")} data-testid="radio-import-draft" /> Save all as drafts</label>
                       <label className="flex items-center gap-2 text-sm"><input type="radio" name="import-mode" checked={mode === "schedule"} onChange={() => setMode("schedule")} disabled={!dated} data-testid="radio-import-schedule" /> Schedule the {dated} with a date; the rest are drafts</label>
+                      <label className="flex items-center gap-2 text-sm"><input type="radio" name="import-mode" checked={mode === "queue"} onChange={() => setMode("queue")} data-testid="radio-import-queue" /> Add each to the queue — every post takes the next free time in your posting schedule</label>
+                      {mode === "queue" && <p className="text-xs text-muted-foreground">Dates in the file are ignored. No times yet? <a className="g-link" href={socialHref("calendar", String(businessId))}>Set your posting times</a> first.</p>}
                     </fieldset>
                   </div>
                   <div className="space-y-1 text-sm" data-testid="text-import-destinations">

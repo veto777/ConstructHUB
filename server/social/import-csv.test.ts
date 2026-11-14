@@ -9,6 +9,8 @@ vi.mock("../db", () => ({ pool: { query: vi.fn(async () => ({ rows: [], rowCount
 
 import { IMPORT_MAX_ROWS, IMPORT_TEMPLATE, importDeps, importPosts, parseCsv, parseWhen, readImport, retryBusy, rowDestinations, rowRequestId, zonedTime } from "./import-csv";
 import { SocialError } from "./client";
+import { pool } from "../db";
+import { NO_SCHEDULE, QUEUE_FULL } from "../../shared/social-queue";
 import { postSchema } from "../../shared/social";
 
 const NOW = Date.parse("2026-11-14T12:00:00Z");
@@ -166,5 +168,46 @@ describe("importing (createPosts faked)", () => {
     expect(await retryBusy(async () => { if (++n < 3) throw new SocialError("Social Media is busy; retry shortly", 409); return "done"; }, 5, 1)).toBe("done");
     await expect(retryBusy(async () => { throw new SocialError("Social Media is busy; retry shortly", 409); }, 2, 1)).rejects.toMatchObject({ status: 409 });
     await expect(retryBusy(async () => { throw new SocialError("This request ID was already used.", 409); }, 5, 1)).rejects.toMatchObject({ message: "This request ID was already used." });
+  });
+});
+
+describe("importing to the queue (queueAdd faked)", () => {
+  const realQueue = importDeps.queueAdd;
+  afterEach(() => {
+    importDeps.queueAdd = realQueue;
+    vi.mocked(pool.query).mockImplementation(async () => ({ rows: [], rowCount: 0 }) as any);
+  });
+  const fb = { accountId: "a1", platform: "facebook", pageId: "p1" }, ig = { accountId: "a2", platform: "instagram" };
+  const future = `${new Date().getUTCFullYear() + 1}-06-01 09:00`;
+  const body = (csv: string, extra: any = {}) => ({ csv, timezone: NY, mode: "queue", destinations: [fb, ig], requestId: "6f1c1f0e-2c40-4d7a-9a55-0f3f5a1f0c11", ...extra });
+  const withSchedule = (schedule: unknown) =>
+    vi.mocked(pool.query).mockImplementation(async (sql: any) =>
+      (String(sql).includes("social_slots") ? { rows: [{ schedule }] } : { rows: [], rowCount: 0 }) as any);
+
+  it("refuses the whole file up front when there is no posting schedule", async () => {
+    let n = 0;
+    importDeps.queueAdd = (async () => { n++; }) as any;
+    await expect(importPosts(7, 3, body("text\nOne\nTwo"))).rejects.toMatchObject({ status: 409, message: NO_SCHEDULE });
+    expect(n).toBe(0);
+  });
+  it("sends every good row through the queue with its derived request id, dates ignored", async () => {
+    withSchedule({ timezone: NY, days: [[{ time: "09:00" }], [], [], [], [], [], []] });
+    const calls: any[] = [];
+    importDeps.queueAdd = (async (userId: number, businessId: number, raw: any) => {
+      calls.push({ userId, businessId, ...raw });
+      if (raw.text === "Full") throw new SocialError(QUEUE_FULL, 409);
+      return { posts: [], scheduledTime: null };
+    }) as any;
+    const out = await importPosts(7, 3, body(`text,scheduled_at,networks\nFirst,${future},facebook\nFull,,facebook\nLast,,`));
+    expect(out.results).toEqual([
+      { row: 2, ok: true, state: "queued" },
+      { row: 3, ok: false, error: QUEUE_FULL },
+      { row: 4, ok: true, state: "queued" },
+    ]);
+    // The queue picks the time: no scheduledTime (or draft flag) leaves here, whatever the file said.
+    for (const c of calls) expect(c).not.toHaveProperty("scheduledTime");
+    expect(calls[0]).toMatchObject({ userId: 7, businessId: 3, text: "First", requestId: rowRequestId("6f1c1f0e-2c40-4d7a-9a55-0f3f5a1f0c11", 2) });
+    expect(calls[0].destinations).toMatchObject([fb]);
+    expect(calls[2].destinations).toMatchObject([fb, ig]);
   });
 });

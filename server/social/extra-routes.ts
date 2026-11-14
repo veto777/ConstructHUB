@@ -4,7 +4,7 @@
  *
  *   GET  /brand-voice · PUT /brand-voice             "About this brand" (autoPosts)
  *   POST /write · /write/edit · /write/source · /write/drafts   writing help (autoPosts; each generation is budgeted)
- *   GET  /import/template · POST /import/preview · POST /import  CSV import (drafts or scheduled, up to 500)
+ *   GET  /import/template · POST /import/preview · POST /import  CSV import (drafts, scheduled or queued, up to 500)
  *   GET/POST /webhooks · PUT/DELETE /webhooks/:id · POST /webhooks/:id/rotate · /webhooks/:id/test · GET /webhooks/deliveries
  *                                                    per account, for accounts with API access
  */

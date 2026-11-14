@@ -1,24 +1,28 @@
 /**
- * Posts → "Import posts": a CSV file of posts becomes drafts or scheduled posts, up to 500 at a time.
+ * Posts → "Import posts": a CSV file of posts becomes drafts, scheduled posts or queued posts, up to 500 at a time.
  *
  *   text          the post (required)
  *   scheduled_at  optional date and time — "2026-12-01 09:30" or "12/1/2026 9:30 AM" is read in the brand's timezone;
- *                 a value with its own offset ("2026-12-01T09:30:00-05:00", "…Z") is taken as written
+ *                 a value with its own offset ("2026-12-01T09:30:00-05:00", "…Z") is taken as written.
+ *                 "queue" mode ignores it: every post takes the posting schedule's next free time instead.
  *   media_urls    optional public HTTPS links, separated by |
  *   networks      optional network names separated by | (facebook|x|linkedin); empty = every chosen account
  *
  * The parser and the row checks are pure (tests run them without a database). Creating goes through
- * ./schedule.ts createPosts, one request per row, so every rule of the composer applies to an imported row — the
- * network's text limit, its media rules, the accounts mapped to the business, a future schedule time — and media links
- * are checked by the same publicMediaUrl. A row's request id is derived from the import's id and its row number, so
- * sending the same import twice creates nothing twice. No AI here or below.
+ * ./schedule.ts createPosts (drafts and scheduled) or ./queue.ts addToQueue (queue mode), one request per row, so
+ * every rule of the composer applies to an imported row — the network's text limit, its media rules, the accounts
+ * mapped to the business, a future schedule time — and media links are checked by the same publicMediaUrl. A row's
+ * request id is derived from the import's id and its row number, so sending the same import twice creates nothing
+ * twice (addToQueue answers a repeated id with the slot it took the first time). No AI here or below.
  */
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { pool } from "../db";
 import { destinationSchema, platforms, publicMediaUrl, socialLimits, type Destination } from "../../shared/social";
+import { queueProblem } from "../../shared/social-queue";
 import { SocialError } from "./client";
 import { createPosts } from "./schedule";
+import { addToQueue, queueSchedule } from "./queue";
 import { socialLog } from "./log";
 
 export const IMPORT_MAX_ROWS = 500;
@@ -176,11 +180,11 @@ export async function retryBusy<T>(fn: () => Promise<T>, tries = 8, waitMs = 400
 export const importInput = z.object({
   csv: z.string().min(1).max(IMPORT_MAX_BYTES),
   timezone: z.string().max(80).refine(validTimezone, "Enter a valid timezone, for example America/New_York.").optional(),
-  mode: z.enum(["draft", "schedule"]).default("draft"),
+  mode: z.enum(["draft", "schedule", "queue"]).default("draft"),
   destinations: z.array(destinationSchema).min(1).max(20),
   requestId: z.string().uuid(),
 }).strict();
-export const importDeps = { createPosts };
+export const importDeps = { createPosts, queueAdd: addToQueue };
 
 /** The brand's timezone (Auto mode's setting), for dates written without one. */
 export async function brandTimezone(userId: number, businessId: number | null): Promise<string> {
@@ -188,13 +192,19 @@ export async function brandTimezone(userId: number, businessId: number | null): 
   return s?.tz && validTimezone(s.tz) ? s.tz : "America/New_York";
 }
 
-export type ImportResult = { created: number; failed: number; timezone: string; results: { row: number; ok: boolean; state?: "draft" | "scheduled"; error?: string }[] };
+export type ImportResult = { created: number; failed: number; timezone: string; results: { row: number; ok: boolean; state?: "draft" | "scheduled" | "queued"; error?: string }[] };
 /**
  * Create the file's posts. "draft": every row is a draft (its date kept as the suggested time). "schedule": a row with
- * a date is scheduled for it, a row without one is a draft. A row with a problem is skipped and named; the rest go in.
+ * a date is scheduled for it, a row without one is a draft. "queue": every row takes the posting schedule's next free
+ * time (./queue.ts addToQueue — one import fills the slots one after another; no schedule, or none that takes these
+ * accounts, refuses the whole file up front). A row with a problem is skipped and named; the rest go in.
  */
 export async function importPosts(userId: number, businessId: number, raw: unknown): Promise<ImportResult> {
   const input = importInput.parse(raw);
+  if (input.mode === "queue") {
+    const problem = queueProblem(await queueSchedule(userId, businessId), input.destinations);
+    if (problem) throw new SocialError(problem, 409);
+  }
   const timezone = input.timezone ?? (await brandTimezone(userId, businessId));
   const read = readImport(input.csv, timezone);
   if (read.problems.length) throw new SocialError(read.problems[0]);
@@ -203,17 +213,22 @@ export async function importPosts(userId: number, businessId: number, raw: unkno
     if (r.errors.length) { results.push({ row: r.row, ok: false, error: r.errors.join(" ") }); continue; }
     const destinations = rowDestinations(r, input.destinations);
     if (!destinations.length) { results.push({ row: r.row, ok: false, error: `None of the accounts you chose is on ${r.networks.join(" or ")}.` }); continue; }
-    const draft = input.mode === "draft" || !r.scheduledAt;
+    const draft = input.mode === "draft" || (input.mode === "schedule" && !r.scheduledAt);
     try {
-      await retryBusy(() => importDeps.createPosts(userId, { requestId: rowRequestId(input.requestId, r.row), text: r.text, destinations, mediaUrls: r.mediaUrls,
-        ...(r.scheduledAt ? { scheduledTime: r.scheduledAt } : {}), draft }, businessId));
-      results.push({ row: r.row, ok: true, state: draft ? "draft" : "scheduled" });
+      if (input.mode === "queue") {
+        await retryBusy(() => importDeps.queueAdd(userId, businessId, { requestId: rowRequestId(input.requestId, r.row), text: r.text, destinations, mediaUrls: r.mediaUrls }));
+        results.push({ row: r.row, ok: true, state: "queued" });
+      } else {
+        await retryBusy(() => importDeps.createPosts(userId, { requestId: rowRequestId(input.requestId, r.row), text: r.text, destinations, mediaUrls: r.mediaUrls,
+          ...(r.scheduledAt ? { scheduledTime: r.scheduledAt } : {}), draft }, businessId));
+        results.push({ row: r.row, ok: true, state: draft ? "draft" : "scheduled" });
+      }
     } catch (e) {
       results.push({ row: r.row, ok: false, error: e instanceof SocialError ? e.message : e instanceof z.ZodError ? (e.issues[0]?.message && e.issues[0].message !== "Invalid input" ? e.issues[0].message : "This row could not be read as a post.") : "This row could not be saved. Try it again." });
     }
   }
   const created = results.filter((r) => r.ok).length, failed = results.length - created;
   await socialLog({ userId, businessId, action: "import.finished", status: failed && !created ? "error" : "ok",
-    detail: `${created} post${created === 1 ? "" : "s"} imported from a file${input.mode === "schedule" ? " (scheduled where the row had a date)" : " as drafts"}${failed ? ` · ${failed} row${failed === 1 ? "" : "s"} skipped` : ""}` });
+    detail: `${created} post${created === 1 ? "" : "s"} imported from a file${input.mode === "queue" ? " (added to the queue)" : input.mode === "schedule" ? " (scheduled where the row had a date)" : " as drafts"}${failed ? ` · ${failed} row${failed === 1 ? "" : "s"} skipped` : ""}` });
   return { created, failed, timezone, results };
 }
