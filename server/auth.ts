@@ -224,7 +224,10 @@ export async function setupAuth(app: Express) {
           // the welcome email goes now (once per user; never blocks the login).
           // Its links are app links (Pricing, Settings…), so they use the app
           // origin, not getBaseUrl(): in production that is the CRM portal host.
-          void sendWelcomeEmail(newUser.id, appBaseUrl(req))
+          // A sign-up on the social host gets ConstructHUB Social's welcome and
+          // links back to that host instead.
+          const social = isSocialHost(req);
+          void sendWelcomeEmail(newUser.id, social ? socialBaseUrl(req) : appBaseUrl(req), { social })
             .catch((err: any) => console.error("Failed to send welcome email:", err?.message || err));
           // First-touch campaign of this browser, if it accepted analytics (never blocks the login).
           void recordSignupAttribution(newUser.id, req.headers?.cookie);
@@ -509,7 +512,8 @@ export async function setupAuth(app: Express) {
 
       try {
         const baseUrl = getBaseUrl(req);
-        await sendVerificationEmail(newUser.email, verificationToken, baseUrl);
+        // getBaseUrl already keeps the link on the social host; the flag picks its wording too.
+        await sendVerificationEmail(newUser.email, verificationToken, baseUrl, { social: isSocialHost(req) });
       } catch (emailErr) {
         logError("Failed to send verification email:", emailErr);
       }
@@ -649,8 +653,10 @@ export async function setupAuth(app: Express) {
 
       // The account is usable from here: welcome + first steps, once per user.
       // The verification redirect never waits on (or fails because of) mail.
-      // App origin for the links (see the Google sign-up hook above).
-      void sendWelcomeEmail(user.id, appBaseUrl(req))
+      // App origin for the links (see the Google sign-up hook above) — or the
+      // social host's when the link was clicked there (a social sign-up).
+      const social = isSocialHost(req);
+      void sendWelcomeEmail(user.id, social ? socialBaseUrl(req) : appBaseUrl(req), { social })
         .catch((err: any) => console.error("Failed to send welcome email:", err?.message || err));
 
       // A still-valid email link must never bypass a subsequently enabled second factor.
@@ -697,7 +703,7 @@ export async function setupAuth(app: Express) {
         .where(eq(users.id, user.id));
 
       const baseUrl = getBaseUrl(req);
-      await sendVerificationEmail(user.email, verificationToken, baseUrl);
+      await sendVerificationEmail(user.email, verificationToken, baseUrl, { social: isSocialHost(req) });
 
       res.json({ message: "Verification email sent. Check your inbox." });
     } catch (err: any) {

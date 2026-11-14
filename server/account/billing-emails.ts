@@ -1,7 +1,8 @@
 /**
  * Transactional account + billing emails.
  *
- *   sendWelcomeEmail(userId, baseUrl)         — after sign-up verification / Google sign-up (server/auth.ts)
+ *   sendWelcomeEmail(userId, baseUrl, opts?)  — after sign-up verification / Google sign-up (server/auth.ts);
+ *                                               opts.social = the sign-up was on ConstructHUB Social's host
  *   handleBillingEmailEvent(event)            — one branded email per billing event (below), deduped
  *   onStripeBillingEvent(stripeEvent, ctx)    — maps a VERIFIED Stripe event to those billing events and
  *                                               handles each; the one call the Stripe webhook makes
@@ -47,7 +48,7 @@ import { COURSE_BUNDLE } from "../catalog";
 import { recordFailure, recordIssue } from "../ops/issues";
 import { CRM_PLANS, CRM_ADDONS, crmPlanPriceCents, CRM_EXTRA_SEAT_MONTHLY_CENTS, CRM_EXTRA_SEAT_ANNUAL_CENTS } from "@shared/crm-plans";
 import {
-  welcomeEmail, subscriptionStartedEmail, trialEndingEmail, receiptEmail, paymentFailedEmail, planChangedEmail,
+  welcomeEmail, socialWelcomeEmail, subscriptionStartedEmail, trialEndingEmail, receiptEmail, paymentFailedEmail, planChangedEmail,
   cancellationScheduledEmail, cancellationRevertedEmail, subscriptionEndedEmail, purchaseReceiptEmail,
   dateWords, intervalWord, money, safeUrl,
   type EmailMessage, type SubscriptionFacts, type InvoiceFacts, type ReceiptLine, type PurchaseFacts, type PurchaseKind, type PlanChangeFacts,
@@ -346,10 +347,11 @@ export function startEmailOutboxDrainer(opts: { intervalMs?: number; firstRunMs?
 // ── Welcome ─────────────────────────────────────────────────────────────────
 
 /** First-steps email once the account is usable (verified sign-up, or a new Google account). One per user, ever. */
-export async function sendWelcomeEmail(userId: number, baseUrl: string): Promise<boolean> {
+export async function sendWelcomeEmail(userId: number, baseUrl: string, opts: { social?: boolean } = {}): Promise<boolean> {
   const { rows: [user] } = await pool.query("SELECT email, display_name FROM users WHERE id = $1", [userId]);
   if (!user?.email) return false;
-  const msg = welcomeEmail({ displayName: user.display_name ?? null, email: user.email, baseUrl });
+  // A sign-up on ConstructHUB Social's host gets that product's welcome (its own first steps); same sender and shell.
+  const msg = (opts.social ? socialWelcomeEmail : welcomeEmail)({ displayName: user.display_name ?? null, email: user.email, baseUrl });
   return sendTransactionalEmail(userId, EMAIL_KINDS.welcome, `welcome:${userId}`, msg);
 }
 
