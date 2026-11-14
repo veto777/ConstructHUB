@@ -11,7 +11,7 @@ import { pool } from "../db";
 import { postSchema } from "../../shared/social";
 import { NO_SCHEDULE, QUEUE_FULL, QUEUE_LOOKAHEAD_DAYS, nextFreeSlot, queueProblem, queueScheduleSchema, slotCount, upcomingSlots, type QueueSchedule, type TakenSlot } from "../../shared/social-queue";
 import { SocialError } from "./client";
-import { createPosts, ownedBusiness, userLock } from "./schedule";
+import { createPosts, createPostsLocked, ownedBusiness, userLock } from "./schedule";
 import { postLog, snippet, socialLog } from "./log";
 
 /** What "the same destination" means for a slot: the network, the account and its Page (a board or subreddit is not told apart). */
@@ -77,10 +77,14 @@ export async function addToQueue(userId: number, businessId: number, raw: unknow
   const schedule = await queueSchedule(userId, businessId);
   const problem = queueProblem(schedule, input.destinations);
   if (problem) throw new SocialError(problem, 409);
-  const slot = nextFreeSlot(schedule!, input.destinations.map((d) => ({ platform: d.platform, key: slotDestination(d) })), await takenSlots(userId, businessId));
-  if (!slot) throw new SocialError(QUEUE_FULL, 409);
-  const scheduledTime = slot.at.toISOString();
-  return { posts: await createPosts(userId, { ...input, scheduledTime }, businessId), scheduledTime };
+  // Slot lookup and insert under one hold of the user lock: without that, two concurrent adds can both read the
+  // same slot as free and then both insert at it. createPostsLocked never takes the lock itself (no nesting).
+  return userLock(userId, async (c) => {
+    const slot = nextFreeSlot(schedule!, input.destinations.map((d) => ({ platform: d.platform, key: slotDestination(d) })), await takenSlots(userId, businessId));
+    if (!slot) throw new SocialError(QUEUE_FULL, 409);
+    const scheduledTime = slot.at.toISOString();
+    return { posts: await createPostsLocked(c, userId, { ...input, scheduledTime, draft: false }, businessId), scheduledTime };
+  });
 }
 
 export const moveBody = z.object({ scheduledTime: z.string().datetime({ offset: true }) }).strict();
