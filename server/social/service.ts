@@ -854,7 +854,6 @@ export async function runSocialWorker(
   if (busy) return;
   busy = true;
   try {
-    void pruneSocialLog();
     const { runAgencyWorker } = await import("./agency");
     await runAgencyWorker(generate,sync);
     const work = `
@@ -890,11 +889,14 @@ export function startSocialWorker() {
   if (process.env.SOCIAL_WORKER_DISABLED === "true") return;
   return workerInterval(
     "Social worker",
-    () =>
-      runSocialWorker().catch((e) => {
+    () => {
+      // Social Media > Logs keeps 90 days: asked on every tick, done at most once an hour (./log.ts).
+      void pruneSocialLog();
+      return runSocialWorker().catch((e) => {
         console.error("Social worker tick failed");
         void recordFailure("job", "Social worker tick", e);
-      }),
+      });
+    },
     15000,
   ).timer;
 }
