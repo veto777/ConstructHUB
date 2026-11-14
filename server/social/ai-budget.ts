@@ -4,6 +4,10 @@
  * and the account's (SOCIAL_AI_OWNER_DAILY_BUDGET, default 20; a platform admin's account is never refused).
  * One generation = one unit of each, taken before the model is called. A business-less (account-wide) connection
  * has only the one budget, as before.
+ *
+ * On a ConstructHUB Social plan (shared/social-plans.ts) the composer's "Write it for me" counts against its own
+ * per-brand daily allowance from the plan instead (takeSocialComposerBudget) — auto mode keeps the shared budget,
+ * and the account's owner budget stays the outer limit for both.
  */
 import { takeBudget, takeAccountBudget } from "../growth-limits";
 
@@ -17,12 +21,27 @@ export function ownerDailyBudget(env: NodeJS.ProcessEnv = process.env): number {
 }
 export const businessBudgetKey = (userId: number, businessId: number) => `social-ai-business:${userId}:${businessId}`;
 export const accountBudgetKey = (userId: number) => `social-ai:${userId}`;
+/** The composer's own allowance on a social plan is counted on its own keys, never on the shared business budget. */
+export const composerBudgetKey = (userId: number, businessId: number) => `social-ai-composer:${userId}:${businessId}`;
 
 /** Take one generation from both budgets. "business" / "account" names the one that is used up (nothing is called then). */
 export async function takeSocialAiBudget(userId: number, businessId: number | null, businessDaily: number): Promise<"ok" | "business" | "account"> {
   if (businessId !== null && !(await budgetDeps.takeBudget(businessBudgetKey(userId, businessId), businessDaily, 1, DAY_MS))) return "business";
   const ok = businessId === null
     ? await budgetDeps.takeBudget(accountBudgetKey(userId), businessDaily, 1, DAY_MS)
+    : await budgetDeps.takeAccountBudget(userId, accountBudgetKey(userId), ownerDailyBudget(), 1, DAY_MS);
+  return ok ? "ok" : "account";
+}
+
+/**
+ * The composer's allowance on a ConstructHUB Social plan: `planDaily` per brand a day (SOCIAL_WRITING_HELP_DAILY),
+ * still under the account's owner budget as the outer limit. Same shape as takeSocialAiBudget so the caller's
+ * "business" / "account" handling reads the same either way.
+ */
+export async function takeSocialComposerBudget(userId: number, businessId: number | null, planDaily: number): Promise<"ok" | "business" | "account"> {
+  if (businessId !== null && !(await budgetDeps.takeBudget(composerBudgetKey(userId, businessId), planDaily, 1, DAY_MS))) return "business";
+  const ok = businessId === null
+    ? await budgetDeps.takeBudget(composerBudgetKey(userId, 0), planDaily, 1, DAY_MS)
     : await budgetDeps.takeAccountBudget(userId, accountBudgetKey(userId), ownerDailyBudget(), 1, DAY_MS);
   return ok ? "ok" : "account";
 }

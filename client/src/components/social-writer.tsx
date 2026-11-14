@@ -9,7 +9,9 @@
  *  - TextActions — the buttons under a text box: Rewrite, Shorter, Longer, Fix spelling and grammar, Add hashtags, and
  *    "Fit to <network>" when that network's text is over its limit. Each change can be undone.
  *
- * The server does the work (server/social/writer.ts); every use counts against the business's daily allowance.
+ * The server does the work (server/social/writer.ts); every use counts against the business's daily allowance — the
+ * plan's own number on a ConstructHUB Social plan, the shared daily budget (Auto mode) everywhere else. The
+ * allowance line under the buttons reads both from the server.
  * A plan without auto posts sees what this is and where the plans are, in the composer's own style.
  */
 import { useState } from "react";

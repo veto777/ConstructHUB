@@ -101,6 +101,14 @@ export const SOCIAL_PLANS: Record<SocialPlanKey, SocialPlan> = {
   },
 };
 
+/**
+ * "Write it for me" in the composer has its OWN daily allowance per brand on a social plan
+ * (server/social/ai-budget.ts), apart from the shared daily budget auto mode counts (default 3).
+ * Starter's plan has no writing help (features.writing stays false, so the composer never opens it there); its
+ * number is the floor everyone has today, so nothing would change for a Starter account if that ever changed.
+ */
+export const SOCIAL_WRITING_HELP_DAILY: Record<SocialPlanKey, number> = { starter: 3, pro: 50, agency: 200 };
+
 export const isSocialPlanKey = (value: unknown): value is SocialPlanKey =>
   typeof value === "string" && (SOCIAL_PLAN_KEYS as readonly string[]).includes(value);
 

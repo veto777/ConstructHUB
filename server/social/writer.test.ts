@@ -13,8 +13,9 @@ import {
   AUTO_FALLBACK_PROMPT, NETWORK_STYLE, NEVER_INVENT, NOTHING_TO_WRITE, appendHashtags, autoPostPrompt, brandIntro, brandVoiceSchema, editMessages, fitToNetwork,
   inventedFigures, limitHashtags, networkLength, parseWritten, usableVoice, variantNetworks, writeMessages,
 } from "./writer-prompt";
-import { budgetDeps, ownerDailyBudget, takeSocialAiBudget } from "./ai-budget";
-import { NOTHING_MESSAGE, NO_DRAFT_MESSAGE, editText, writePost, writerDeps } from "./writer";
+import { budgetDeps, composerBudgetKey, ownerDailyBudget, takeSocialAiBudget, takeSocialComposerBudget } from "./ai-budget";
+import { NOTHING_MESSAGE, NO_DRAFT_MESSAGE, brandVoiceState, editText, writePost, writerDeps } from "./writer";
+import { SOCIAL_WRITING_HELP_DAILY } from "../../shared/social-plans";
 import { generatePostText } from "./service";
 import { SocialError } from "./client";
 
@@ -174,6 +175,23 @@ describe("the daily budgets", () => {
     expect(ownerDailyBudget({ SOCIAL_AI_OWNER_DAILY_BUDGET: "lots" } as any)).toBe(20);
     expect(ownerDailyBudget({} as any)).toBe(20);
   });
+  it("the composer's plan allowance counts on its own key, then answers to the owner budget", async () => {
+    const taken: unknown[][] = [];
+    budgetDeps.takeBudget = async (...a) => { taken.push(a); return true; };
+    budgetDeps.takeAccountBudget = async (...a) => { taken.push(a); return true; };
+    expect(await takeSocialComposerBudget(7, 3, 50)).toBe("ok");
+    expect(taken).toEqual([[composerBudgetKey(7, 3), 50, 1, 86_400_000], [7, "social-ai:7", ownerDailyBudget(), 1, 86_400_000]]);
+  });
+  it("names the composer's allowance when it is used up, and the owner budget when that is the one that binds", async () => {
+    let account = 0;
+    budgetDeps.takeBudget = async () => false;
+    budgetDeps.takeAccountBudget = async () => { account++; return true; };
+    expect(await takeSocialComposerBudget(7, 3, 200)).toBe("business");
+    expect(account).toBe(0);
+    budgetDeps.takeBudget = async () => true;
+    budgetDeps.takeAccountBudget = async () => false;
+    expect(await takeSocialComposerBudget(7, 3, 200)).toBe("account");
+  });
 });
 
 describe("writing with the model faked", () => {
@@ -259,5 +277,76 @@ describe("writing with the model faked", () => {
     writerDeps.configured = () => false;
     await expect(writePost(7, 3, { topic: "We open at 7 on Saturday", platforms: [] })).rejects.toMatchObject({ code: "social_misconfigured" });
     expect(budget).toEqual([]);
+  });
+});
+
+describe("the composer's own allowance on a social plan", () => {
+  const real = { ...writerDeps };
+  let composer: unknown[][] = [];
+  let shared: unknown[][] = [];
+  beforeEach(() => {
+    composer = [];
+    shared = [];
+    db.query.mockReset();
+    db.query.mockImplementation(async (text: string) =>
+      /FROM business_locations/.test(text) ? { rows: [{ business_name: "Flour & Salt", description: null, services: null, city: "Tampa", state: "FL" }] }
+        : /FROM social_settings/.test(text) ? { rows: [{ settings: { aiDailyBudget: 4 }, brand_voice: bakery }] }
+        : /FROM growth_budgets/.test(text) ? { rows: [{ used: 7 }] } : { rows: [] });
+    writerDeps.configured = () => true;
+    writerDeps.takeComposerBudget = async (...a) => { composer.push(a); return "ok" as const; };
+    writerDeps.takeBudget = async (...a) => { shared.push(a); return "ok" as const; };
+    writerDeps.fetchPage = async () => { throw new Error("no network in tests"); };
+  });
+  afterEach(() => { Object.assign(writerDeps, real); });
+  const use = (m: ReturnType<typeof fakeModel>) => { writerDeps.client = () => m.client; return m; };
+  const topic = { topic: "We open at 7 on Saturday, warm sourdough", platforms: [] };
+
+  it("gives Pro 50 a day per brand, counted apart from the shared daily budget", async () => {
+    expect(SOCIAL_WRITING_HELP_DAILY.pro).toBe(50);
+    writerDeps.socialPlan = async () => "pro";
+    const m = use(fakeModel("=== POST 1 ===\nWe open at 7 on Saturday with warm sourdough."));
+    await writePost(7, 3, topic);
+    expect(composer).toEqual([[7, 3, 50]]);
+    expect(shared).toEqual([]);                                            // the shared budget auto mode uses is untouched
+    expect(m.calls).toHaveLength(1);
+  });
+  it("gives Agency 200 a day per brand", async () => {
+    expect(SOCIAL_WRITING_HELP_DAILY.agency).toBe(200);
+    writerDeps.socialPlan = async () => "agency";
+    use(fakeModel("=== POST 1 ===\nWe open at 7 on Saturday with warm sourdough."));
+    await writePost(7, 3, topic);
+    expect(composer).toEqual([[7, 3, 200]]);
+  });
+  it("keeps the shared daily budget for a main-site account (no social plan)", async () => {
+    writerDeps.socialPlan = async () => null;
+    use(fakeModel("=== POST 1 ===\nWe open at 7 on Saturday with warm sourdough."));
+    await writePost(7, 3, topic);
+    expect(shared).toEqual([[7, 3, 4]]);                                   // the brand's own daily budget, as before
+    expect(composer).toEqual([]);
+  });
+  it("says the plan's allowance is used up without pointing at Auto mode, and never calls the model", async () => {
+    writerDeps.socialPlan = async () => "pro";
+    writerDeps.takeComposerBudget = async () => "business";
+    const m = use(fakeModel("never asked"));
+    const e = await writePost(7, 3, topic).catch((x) => x);
+    expect(e).toBeInstanceOf(SocialError);
+    expect(e.status).toBe(429);
+    expect(e.message).toMatch(/all of today’s writing help/);
+    expect(e.message).not.toMatch(/Auto mode/);
+    expect(e.message).not.toMatch(/\bAI\b/);
+    expect(m.calls).toHaveLength(0);
+  });
+  it("still stops at the account's owner budget on a social plan", async () => {
+    writerDeps.socialPlan = async () => "agency";
+    writerDeps.takeComposerBudget = async () => "account";
+    const m = use(fakeModel("never asked"));
+    await expect(writePost(7, 3, topic)).rejects.toMatchObject({ status: 429, message: "Your account has used today’s writing help. It starts again tomorrow." });
+    expect(m.calls).toHaveLength(0);
+  });
+  it("shows the plan's number left today on the panel, and the brand's own number on a main-site account", async () => {
+    writerDeps.socialPlan = async () => "pro";
+    expect((await brandVoiceState(7, 3)).today).toEqual({ limit: 50, used: 7 });
+    writerDeps.socialPlan = async () => null;
+    expect((await brandVoiceState(7, 3)).today).toEqual({ limit: 4, used: 4 }); // 7 used, capped at the brand's 4
   });
 });

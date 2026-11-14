@@ -4,7 +4,8 @@
  * post into several drafts, and the brand's own voice ("About this brand", social_settings.brand_voice).
  *
  * Every generation: the input is checked first, a web page is fetched safely (./source-url.ts), ONE unit is taken
- * from both daily budgets (./ai-budget.ts — the same ones auto mode uses), then the model is called through the
+ * from the daily budgets (./ai-budget.ts — the composer's own per-plan allowance on a ConstructHUB Social plan, the
+ * shared budget auto mode uses everywhere else), then the model is called through the
  * shared output guard (../ai-output.ts: tool markup and reasoning stripped, one retry, invented phone numbers,
  * emails and links refused). A price or percentage that is not in what the customer supplied is refused as well.
  * The words of the prompts and the per-network fitting are in ./writer-prompt.ts. Nothing here publishes: a single
@@ -20,7 +21,9 @@ import { SocialError, socialMisconfigured } from "./client";
 import { insertPosts, userLock, validateDestinations, clientFactory } from "./schedule";
 import { postLog, snippet } from "./log";
 import { budgetUsed } from "../growth-limits";
-import { businessBudgetKey, takeSocialAiBudget } from "./ai-budget";
+import { SOCIAL_WRITING_HELP_DAILY, type SocialPlanKey } from "../../shared/social-plans";
+import { businessBudgetKey, composerBudgetKey, takeSocialAiBudget, takeSocialComposerBudget } from "./ai-budget";
+import { socialSubscriptionRow, socialSubscriptionStateOf } from "./subscription-store";
 import { fetchSourcePage, SOURCE_MAX_CHARS } from "./source-url";
 import { retryBusy } from "./import-csv";
 import {
@@ -34,6 +37,9 @@ export const writerDeps = {
   configured: () => !!process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
   fetchPage: fetchSourcePage,
   takeBudget: takeSocialAiBudget,
+  takeComposerBudget: takeSocialComposerBudget,
+  /** The account's ConstructHUB Social plan in force, or null (a main-site account keeps the shared daily budget). */
+  socialPlan: async (userId: number): Promise<SocialPlanKey | null> => socialSubscriptionStateOf(await socialSubscriptionRow(userId)).plan,
 };
 
 export const NOTHING_MESSAGE = "There isn’t enough here to write a post from. Say what the post is about in a sentence or two.";
@@ -42,6 +48,8 @@ const BUDGET_MESSAGE = {
   business: "You’ve used all of today’s writing help for this one. It starts again tomorrow; you can raise the daily limit in Auto mode.",
   account: "Your account has used today’s writing help. It starts again tomorrow.",
 } as const;
+/** On a social plan the allowance comes from the plan itself — "raise it in Auto mode" would point nowhere. */
+const PLAN_BUDGET_MESSAGE = "You’ve used all of today’s writing help for this one. It starts again tomorrow.";
 
 // ── The brand ──────────────────────────────────────────────────────────────────────────────────────────────────
 export type Brand = { name: string | null; business: unknown; voice: BrandVoice | null; dailyBudget: number };
@@ -55,9 +63,10 @@ export async function loadBrand(userId: number, businessId: number | null): Prom
 }
 /** What the "Write it for me" panel opens with: the brand's voice and how much of today's writing help is left. */
 export async function brandVoiceState(userId: number, businessId: number) {
-  const brand = await loadBrand(userId, businessId);
-  const used = await budgetUsed(businessBudgetKey(userId, businessId), 86_400_000);
-  return { voice: brand.voice ?? brandVoiceSchema.parse({}), hasVoice: !!brand.voice, today: { limit: brand.dailyBudget, used: Math.min(used, brand.dailyBudget) } };
+  const [brand, plan] = await Promise.all([loadBrand(userId, businessId), writerDeps.socialPlan(userId)]);
+  const limit = plan ? SOCIAL_WRITING_HELP_DAILY[plan] : brand.dailyBudget;
+  const used = await budgetUsed(plan ? composerBudgetKey(userId, businessId) : businessBudgetKey(userId, businessId), 86_400_000);
+  return { voice: brand.voice ?? brandVoiceSchema.parse({}), hasVoice: !!brand.voice, today: { limit, used: Math.min(used, limit) } };
 }
 export async function saveBrandVoice(userId: number, businessId: number, raw: unknown) {
   const voice = brandVoiceSchema.parse(raw);
@@ -71,8 +80,11 @@ export async function saveBrandVoice(userId: number, businessId: number, raw: un
 // ── The model call ─────────────────────────────────────────────────────────────────────────────────────────────
 async function spend(userId: number, businessId: number | null, brand: Brand) {
   if (!writerDeps.configured()) throw socialMisconfigured("Writing help is not set up on this server yet.");
-  const took = await writerDeps.takeBudget(userId, businessId, brand.dailyBudget);
-  if (took !== "ok") throw new SocialError(BUDGET_MESSAGE[took], 429);
+  const plan = await writerDeps.socialPlan(userId);
+  const took = plan
+    ? await writerDeps.takeComposerBudget(userId, businessId, SOCIAL_WRITING_HELP_DAILY[plan])
+    : await writerDeps.takeBudget(userId, businessId, brand.dailyBudget);
+  if (took !== "ok") throw new SocialError(plan && took === "business" ? PLAN_BUDGET_MESSAGE : BUDGET_MESSAGE[took], 429);
 }
 /** `facts` is what the customer and the brand supplied: a price or percentage must be found there (our own prompt's numbers do not count). */
 async function ask(m: { system: string; user: string }, maxTokens: number, minChars: number, facts: string[]): Promise<string> {
