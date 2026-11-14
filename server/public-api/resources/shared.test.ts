@@ -104,7 +104,7 @@ describe("registry", () => {
     expect(names).toEqual(seen);
     expect(new Set(names).size).toBe(READ_RESOURCES.length);
     for (const crm of ["customers", "projects", "estimates", "invoices", "payments", "ping"]) expect(names).not.toContain(crm);
-    expect(names).toEqual(["account", "locations", "reviews", "insights", "photos", "gbp-posts", "social-posts", "site-scans", "citations"]);
+    expect(names).toEqual(["account", "locations", "reviews", "insights", "photos", "gbp-posts", "social-posts", "social-accounts", "site-scans", "citations"]);
   });
   it("only ever documents GET operations (reads)", () => {
     for (const r of READ_RESOURCES) {

@@ -14,6 +14,7 @@
  *                  POST /social-posts                    schedule a social post (businessId in the body)
  *   site-scans     GET /site-scans, /site-scans/{id}, /site-scans/{id}/report
  *                  POST /site-scans                      start a Site Scan
+ *   social-accounts GET /social-accounts                 connected social accounts and the destinations mapped to a business
  *   citations      GET /citations, /citations/campaigns, /citations/campaigns/{id}
  *
  * The write router of a name is mounted BEFORE its read router: the read

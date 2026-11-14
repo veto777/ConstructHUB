@@ -13,6 +13,7 @@
  *   photos        GET /photos, /photos/folders
  *   gbp-posts     GET /gbp-posts, /gbp-posts/{id}
  *   social-posts  GET /social-posts, /social-posts/{id}
+ *   social-accounts GET /social-accounts              connected social accounts and their mapped destinations
  *   site-scans    GET /site-scans, /site-scans/{id}, /site-scans/{id}/report
  *   citations     GET /citations, /citations/campaigns, /citations/campaigns/{id}
  *
@@ -27,6 +28,7 @@ import { insightsResource } from "./insights";
 import { photosResource } from "./photos";
 import { gbpPostsResource } from "./gbp-posts";
 import { socialPostsResource } from "./social-posts";
+import { socialAccountsResource } from "./social-accounts";
 import { siteScansResource } from "./site-scans";
 import { citationsResource } from "./citations";
 
@@ -35,7 +37,7 @@ export { readUnits } from "./_shared";
 
 export const READ_RESOURCES: readonly ReadResource[] = [
   accountResource, locationsResource, reviewsResource, insightsResource, photosResource,
-  gbpPostsResource, socialPostsResource, siteScansResource, citationsResource,
+  gbpPostsResource, socialPostsResource, socialAccountsResource, siteScansResource, citationsResource,
 ];
 
 /** Register every read resource with the registry. Returns the resource names, in mount order. */
