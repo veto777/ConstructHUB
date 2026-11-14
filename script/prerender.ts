@@ -37,8 +37,9 @@ import type { Server } from "http";
 import { chromium, type Browser } from "playwright-core";
 import Beasties from "beasties";
 import { MARKETING_ROUTES, canonicalPath, faqPageJsonLd, seoHeadFor, type JsonLd } from "../shared/seo";
-import { withSeoHead } from "../server/seo-html";
-import { PRERENDER_DIR } from "../server/static";
+import { withSeoHead, withSocialSeoHead } from "../server/seo-html";
+import { PRERENDER_DIR, SOCIAL_BASE, SOCIAL_PRERENDER_DIR } from "../server/static";
+import { SOCIAL_PUBLIC_ROUTES } from "../shared/social-site";
 
 export type PrerenderResult = {
   written: string[];
@@ -58,8 +59,21 @@ const NOISE = [
 ];
 
 /** prerender/<path>/index.html for a route ("/" → prerender/index.html). */
-export const prerenderFile = (publicDir: string, route: string) =>
-  path.join(publicDir, PRERENDER_DIR, route === "/" ? "" : route.slice(1), "index.html");
+export const prerenderFile = (publicDir: string, route: string, dir = PRERENDER_DIR) =>
+  path.join(publicDir, dir, route === "/" ? "" : route.slice(1), "index.html");
+
+/** Which site a run renders: the main site's marketing pages, or ConstructHUB Social's public pages (its own host). */
+type PrerenderSite = {
+  dir: string;
+  /** Added to each page's address so the app renders that site on the throwaway local server. */
+  query: string;
+  /** The page's <head> in the snapshot. */
+  head: (shell: string, route: string, extra: readonly JsonLd[]) => string;
+  label: string;
+};
+const MAIN_SITE: PrerenderSite = { dir: PRERENDER_DIR, query: "", head: (shell, route, extra) => withSeoHead(shell, route, { extra }), label: "marketing pages" };
+/** client/src/lib/site.ts isSocialSite(): `?site=social` renders the social site on a local host. Its FAQ data is already in its head. */
+const SOCIAL_SITE: PrerenderSite = { dir: SOCIAL_PRERENDER_DIR, query: "?site=social", head: (shell, route) => withSocialSeoHead(shell, route, SOCIAL_BASE), label: "ConstructHUB Social pages" };
 
 /**
  * The cookie banner for a visitor who hasn't answered (components/cookie-consent.tsx
@@ -73,8 +87,8 @@ export function consentSlot(bannerHtml: string): string {
 }
 
 /** The build's index.html with the rendered page in #root (marked, so the app knows it booted on a snapshot). */
-export function composePage(shell: string, route: string, rootHtml: string, extra: readonly JsonLd[] = []): string {
-  const html = withSeoHead(shell, route, { extra });
+export function composePage(shell: string, route: string, rootHtml: string, extra: readonly JsonLd[] = [], head: PrerenderSite["head"] = MAIN_SITE.head): string {
+  const html = head(shell, route, extra);
   // index.html's #root holds only the static fallback (no nested <div>), so its first </div> closes it.
   const open = html.indexOf('<div id="root">');
   const close = open < 0 ? -1 : html.indexOf("</div>", open);
@@ -93,6 +107,7 @@ function startShellServer(publicDir: string, shell: string, apiCalls: Set<string
     res.status(404).json({ message: "Not available while prerendering" });
   });
   app.use(`/${PRERENDER_DIR}`, (_req, res) => { res.status(404).end(); });
+  app.use(`/${SOCIAL_PRERENDER_DIR}`, (_req, res) => { res.status(404).end(); });
   app.use(express.static(publicDir, { index: false }));
   app.use((req, res) => { res.type("html").send(withSeoHead(shell, canonicalPath(req.originalUrl))); });
   return new Promise((resolve, reject) => {
@@ -101,7 +116,7 @@ function startShellServer(publicDir: string, shell: string, apiCalls: Set<string
   });
 }
 
-async function renderRoute(browser: Browser, base: string, route: string): Promise<{ html: string; banner: string | null; faq: { q: string; a: string }[] }> {
+async function renderRoute(browser: Browser, base: string, route: string, query = ""): Promise<{ html: string; banner: string | null; faq: { q: string; a: string }[] }> {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
     // Count-ups show their real number at once; the snapshot never holds a "0" mid-animation.
@@ -117,7 +132,7 @@ async function renderRoute(browser: Browser, base: string, route: string): Promi
       return url.hostname === "127.0.0.1" ? r.continue() : r.abort();
     });
     const page = await context.newPage();
-    await page.goto(`${base}${route}`, { waitUntil: "networkidle", timeout: 60_000 });
+    await page.goto(`${base}${route}${query}`, { waitUntil: "networkidle", timeout: 60_000 });
     // React has replaced index.html's static fallback with the page (it carries testids; the fallback has none).
     await page.waitForFunction(() => {
       const root = document.getElementById("root");
@@ -147,12 +162,14 @@ export async function prerenderMarketingPages(opts: {
   routes?: readonly string[];
   concurrency?: number;
   log?: (message: string) => void;
+  /** Internal: the site being rendered (prerenderSocialPages sets it). */
+  site?: PrerenderSite;
 }): Promise<PrerenderResult> {
-  const { publicDir, routes = MARKETING_ROUTES, concurrency = 4, log = console.log } = opts;
+  const { publicDir, routes = MARKETING_ROUTES, concurrency = 4, log = console.log, site = MAIN_SITE } = opts;
   const shell = fs.readFileSync(path.join(publicDir, "index.html"), "utf-8");
   const apiCalls = new Set<string>();
   const result: PrerenderResult = { written: [], failed: [], apiCalls: [] };
-  fs.rmSync(path.join(publicDir, PRERENDER_DIR), { recursive: true, force: true });
+  fs.rmSync(path.join(publicDir, site.dir), { recursive: true, force: true });
 
   const server = await startShellServer(publicDir, shell, apiCalls);
   // The page's own CSS rides inline (2026-10-13): a phone on a slow connection paints a prerendered page as
@@ -170,13 +187,13 @@ export async function prerenderMarketingPages(opts: {
     const worker = async () => {
       for (let route = queue.shift(); route !== undefined; route = queue.shift()) {
         try {
-          const { html, banner, faq } = await renderRoute(browser!, base, route);
+          const { html, banner, faq } = await renderRoute(browser!, base, route, site.query);
           // An FAQ the content data doesn't already describe becomes the page's FAQPage.
-          const hasFaq = seoHeadFor(route)?.jsonLd.some((n) => n["@type"] === "FAQPage");
+          const hasFaq = site !== MAIN_SITE || seoHeadFor(route)?.jsonLd.some((n) => n["@type"] === "FAQPage");
           const extra = !hasFaq && faq.length ? [faqPageJsonLd(faq)].filter((n): n is JsonLd => n !== null) : [];
-          const file = prerenderFile(publicDir, route);
+          const file = prerenderFile(publicDir, route, site.dir);
           fs.mkdirSync(path.dirname(file), { recursive: true });
-          const page = composePage(shell, route, `${banner ? consentSlot(banner) : ""}${html}`, extra);
+          const page = composePage(shell, route, `${banner ? consentSlot(banner) : ""}${html}`, extra, site.head);
           fs.writeFileSync(file, await critical.process(page).catch((err: unknown) => { log(`  critical CSS skipped for ${route}: ${String((err as Error)?.message ?? err).split("\n")[0]}`); return page; }));
           result.written.push(route);
         } catch (err: any) {
@@ -191,16 +208,26 @@ export async function prerenderMarketingPages(opts: {
   }
   result.apiCalls = [...apiCalls].sort();
   result.written.sort((a, b) => routes.indexOf(a) - routes.indexOf(b));
-  log(`prerendered ${result.written.length} of ${routes.length} marketing pages into ${path.join(publicDir, PRERENDER_DIR)}`);
+  log(`prerendered ${result.written.length} of ${routes.length} ${site.label} into ${path.join(publicDir, site.dir)}`);
   return result;
+}
+
+/**
+ * ConstructHUB Social's public pages (shared/social-site.ts SOCIAL_PUBLIC_ROUTES), rendered as the social site and
+ * written to dist/public/prerender-social/ with the social host's own head. server/static.ts serves them on the
+ * social host only.
+ */
+export function prerenderSocialPages(opts: { publicDir: string; concurrency?: number; log?: (message: string) => void }): Promise<PrerenderResult> {
+  return prerenderMarketingPages({ ...opts, routes: SOCIAL_PUBLIC_ROUTES, site: SOCIAL_SITE });
 }
 
 // npx tsx script/prerender.ts [dist/public]
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.dirname, "prerender.ts")) {
   const publicDir = path.resolve(process.argv[2] ?? "dist/public");
-  prerenderMarketingPages({ publicDir }).then((r) => {
-    for (const f of r.failed) console.warn(`  not prerendered: ${f.route} — ${f.reason}`);
+  prerenderMarketingPages({ publicDir }).then(async (r) => {
+    const social = await prerenderSocialPages({ publicDir });
+    for (const f of [...r.failed, ...social.failed]) console.warn(`  not prerendered: ${f.route} — ${f.reason}`);
     if (r.apiCalls.length) console.log(`  API calls refused while prerendering: ${r.apiCalls.join(", ")}`);
-    process.exit(r.failed.length ? 1 : 0);
+    process.exit(r.failed.length || social.failed.length ? 1 : 0);
   }).catch((err) => { console.error(err); process.exit(1); });
 }

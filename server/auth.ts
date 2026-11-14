@@ -27,7 +27,7 @@ import { logMemberAuth } from "./crm/activity";
 import { resolveGoogleUrl } from "./google-url-resolver";
 import { GOOGLE_REVIEW_LINK_MESSAGE, googleReviewLink } from "./route-guards";
 import { isPlatformAdmin } from "./admin";
-import { siteBaseUrl, oauthBaseUrl } from "./site-context";
+import { siteBaseUrl, oauthBaseUrl, isSocialHost, socialBaseUrl } from "./site-context";
 import { reportMetaSignup, requestIp } from "./meta-pixel";
 import { recordSignupAttribution } from "./analytics-attribution";
 import { ensureSignupLeadsSchema, registerSignupLeadRoutes, markLeadConverted, needsSignupDetails } from "./signup-leads";
@@ -81,6 +81,8 @@ export function getBaseUrl(req: any): string {
   // portal subdomain point back at the domain the user is actually using.
   // Unknown hosts fall back to the primary domain — a spoofed Host header must
   // never end up inside an outgoing email or an OAuth callback.
+  // A request made on ConstructHUB Social's host gets links back to that host (verify email, password reset).
+  if (isSocialHost(req)) return socialBaseUrl(req);
   return siteBaseUrl(req);
 }
 
