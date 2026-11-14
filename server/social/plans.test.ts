@@ -51,9 +51,9 @@ describe("the price book", () => {
     expect(SOCIAL_PLAN_KEYS.map((k) => SOCIAL_PLANS[k].limits.brands)).toEqual([1, 5, UNLIMITED]);
     expect(SOCIAL_PLAN_KEYS.map((k) => SOCIAL_PLANS[k].limits.connectedAccounts)).toEqual([25, 100, UNLIMITED]);
     for (const k of SOCIAL_PLAN_KEYS) expect(SOCIAL_PLANS[k].limits.scheduledPosts).toBe(UNLIMITED);
-    expect(SOCIAL_PLANS.starter.features).toEqual({ writing: false, queueAndBulk: false, team: false, api: false });
-    expect(SOCIAL_PLANS.pro.features).toEqual({ writing: true, queueAndBulk: true, team: false, api: false });
-    expect(SOCIAL_PLANS.agency.features).toEqual({ writing: true, queueAndBulk: true, team: true, api: true });
+    expect(SOCIAL_PLANS.starter.features).toEqual({ writing: false, bulk: false, team: false, api: false });
+    expect(SOCIAL_PLANS.pro.features).toEqual({ writing: true, bulk: true, team: false, api: false });
+    expect(SOCIAL_PLANS.agency.features).toEqual({ writing: true, bulk: true, team: true, api: true });
     expect(nextSocialPlanFor("starter", "brands")).toBe("pro");
     expect(nextSocialPlanFor("pro", "connectedAccounts")).toBe("agency");
     expect(nextSocialPlanFor("agency", "brands")).toBeNull();
@@ -64,7 +64,9 @@ describe("the price book", () => {
     expect(row("Brands")).toEqual({ starter: "1", pro: "5", agency: "Unlimited" });
     expect(row("Connected social accounts")).toEqual({ starter: "Up to 25", pro: "Up to 100", agency: "Unlimited" });
     expect(row("Writing help and auto mode")).toEqual({ starter: false, pro: true, agency: true });
-    expect(row("API and webhooks")).toEqual({ starter: false, pro: false, agency: true });
+    expect(row("API")).toEqual({ starter: false, pro: false, agency: true });
+    // Not built yet, so no page names them: the posting-slot queue and webhooks.
+    expect(JSON.stringify([SOCIAL_COMPARISON, SOCIAL_PLAN_KEYS.map(socialPlanBullets)])).not.toMatch(/slot|webhook/i);
     expect(socialPlanBullets("starter")[0]).toBe("1 brand");
     expect(socialPlanBullets("agency")[0]).toBe("Unlimited brands");
     const copy = JSON.stringify([SOCIAL_PLANS, SOCIAL_COMPARISON, SOCIAL_PLAN_KEYS.map(socialPlanBullets)]);
@@ -208,6 +210,19 @@ describe("existing ConstructHUB customers keep exactly what they had", () => {
     expect(ent.allowances?.locations).toBe(UNLIMITED);
     mocks.accounts = 5000;
     await expect(assertAccountRoom(7, 10)).resolves.toBeUndefined();
+  });
+});
+
+describe("the API paywall", () => {
+  it("lets a social plan holder through (in force or paused for a payment), and keeps the product's billing open without a plan", async () => {
+    const { ownPlatformAccess, isOpenWithoutPlan } = await import("../platform-access");
+    const none = { isPlatformAdmin: false, plan: null, accessPlan: null, subscriptionStatus: null, alacarte: { active: [], paused: [], tiers: {} }, addonModules: { callAssistant: false }, addonModulesPaused: { callAssistant: false } } as any;
+    expect(ownPlatformAccess(none)).toBe(false);
+    expect(ownPlatformAccess({ ...none, social: { plan: "starter", pausedPlan: null, status: "trialing" } })).toBe(true);
+    expect(ownPlatformAccess({ ...none, social: { plan: null, pausedPlan: "pro", status: "past_due" } })).toBe(true);
+    expect(ownPlatformAccess({ ...none, social: { plan: null, pausedPlan: null, status: "canceled" } })).toBe(false);
+    for (const p of ["/api/social/billing/plans", "/api/social/billing/subscription", "/api/social/billing/checkout", "/api/social/billing/portal"]) expect(isOpenWithoutPlan(p), p).toBe(true);
+    for (const p of ["/api/social", "/api/social/posts", "/api/social/native/connect", "/api/social/billingx", "/api/locations"]) expect(isOpenWithoutPlan(p), p).toBe(false);
   });
 });
 

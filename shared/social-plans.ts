@@ -45,13 +45,20 @@ export type SocialPlanLimits = {
 export type SocialPlanFeatures = {
   /** Writing help and auto mode: posts drafted from what the brand says about itself, on a schedule. */
   writing: boolean;
-  /** Posting-slot queue and posting to many brands at once. */
-  queueAndBulk: boolean;
+  /** Posting to many brands at once. */
+  bulk: boolean;
   /** Team members and client workspaces. */
   team: boolean;
-  /** Public API and webhooks. */
+  /** Public API (keys in Settings; posts can be read and created through it). */
   api: boolean;
 };
+
+/**
+ * In the owner's plan for these tiers but NOT built yet, so no page names them (the site only says what the
+ * product does today): a posting-slot queue on Pro and Agency, and webhooks on Agency. When one ships, add its
+ * feature flag above, its row to SOCIAL_COMPARISON and its line to socialPlanBullets.
+ */
+export const SOCIAL_PLANNED_FEATURES: readonly string[] = ["Posting-slot queue (Pro, Agency)", "Webhooks (Agency)"];
 
 export type SocialPlan = {
   key: SocialPlanKey;
@@ -73,7 +80,7 @@ export const SOCIAL_PLANS: Record<SocialPlanKey, SocialPlan> = {
     tagline: "One brand, every network.",
     monthlyCents: 1900,
     limits: { brands: 1, connectedAccounts: 25, scheduledPosts: UNLIMITED, teamSeats: 1, apiUnitsPerMonth: 0 },
-    features: { writing: false, queueAndBulk: false, team: false, api: false },
+    features: { writing: false, bulk: false, team: false, api: false },
   },
   pro: {
     key: "pro",
@@ -81,7 +88,7 @@ export const SOCIAL_PLANS: Record<SocialPlanKey, SocialPlan> = {
     tagline: "Several brands, with writing help and auto mode.",
     monthlyCents: 7900,
     limits: { brands: 5, connectedAccounts: 100, scheduledPosts: UNLIMITED, teamSeats: 1, apiUnitsPerMonth: 0 },
-    features: { writing: true, queueAndBulk: true, team: false, api: false },
+    features: { writing: true, bulk: true, team: false, api: false },
     highlighted: true,
   },
   agency: {
@@ -90,7 +97,7 @@ export const SOCIAL_PLANS: Record<SocialPlanKey, SocialPlan> = {
     tagline: "For marketing agencies: every client in one place.",
     monthlyCents: 44900,
     limits: { brands: UNLIMITED, connectedAccounts: UNLIMITED, scheduledPosts: UNLIMITED, teamSeats: UNLIMITED, apiUnitsPerMonth: 250_000 },
-    features: { writing: true, queueAndBulk: true, team: true, api: true },
+    features: { writing: true, bulk: true, team: true, api: true },
   },
 };
 
@@ -171,11 +178,10 @@ export const SOCIAL_COMPARISON: readonly SocialComparisonRow[] = [
   { label: "Analytics", values: perPlan(() => true) },
   { label: "Log of every post", values: perPlan(() => true) },
   { label: "Writing help and auto mode", values: perPlan((p) => p.features.writing) },
-  { label: "Posting-slot queue", values: perPlan((p) => p.features.queueAndBulk) },
-  { label: "Post to many brands at once", values: perPlan((p) => p.features.queueAndBulk) },
+  { label: "Post to many brands at once", values: perPlan((p) => p.features.bulk) },
   { label: "Team members", values: perPlan((p) => (p.features.team ? (p.limits.teamSeats === UNLIMITED ? "Unlimited" : String(p.limits.teamSeats)) : false)) },
   { label: "Client workspaces", values: perPlan((p) => p.features.team) },
-  { label: "API and webhooks", values: perPlan((p) => p.features.api) },
+  { label: "API", values: perPlan((p) => p.features.api) },
 ];
 
 /** The short list under each plan card. */
@@ -187,6 +193,6 @@ export function socialPlanBullets(plan: SocialPlanKey): string[] {
     "Unlimited scheduled posts",
   ];
   if (plan === "starter") return [...base, "Every supported network", "Calendar, inbox, analytics and logs"];
-  if (plan === "pro") return [...base, "Everything in Starter", "Writing help and auto mode", "Posting-slot queue and posting to many brands at once"];
-  return [...base, "Everything in Pro", "Team members and client workspaces", "API and webhooks"];
+  if (plan === "pro") return [...base, "Everything in Starter", "Writing help and auto mode", "Post to many brands at once"];
+  return [...base, "Everything in Pro", "Team members and client workspaces", "API"];
 }

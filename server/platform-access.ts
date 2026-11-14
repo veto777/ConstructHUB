@@ -27,13 +27,16 @@ export { forgetPlatformAccess, PLATFORM_ACCESS_TTL_MS } from "./platform-access-
 
 /** The slice of the entitlements the decision reads. */
 export type PlatformAccessEntitlements = Pick<Entitlements,
-  "isPlatformAdmin" | "plan" | "accessPlan" | "subscriptionStatus" | "alacarte" | "addonModules" | "addonModulesPaused">;
+  "isPlatformAdmin" | "plan" | "accessPlan" | "subscriptionStatus" | "alacarte" | "addonModules" | "addonModulesPaused">
+  & Partial<Pick<Entitlements, "social">>;
 
 /** Does the account's own platform record give it anything (no CRM or agency lookups)? Pure. */
 export function ownPlatformAccess(ent: PlatformAccessEntitlements): boolean {
   if (ent.isPlatformAdmin || ent.plan || ent.accessPlan) return true;
   if (PAYMENT_NEEDED_STATUSES.includes(ent.subscriptionStatus ?? "")) return true;
   if ((ent.alacarte?.active?.length ?? 0) > 0) return true;
+  // A ConstructHUB Social plan (its own subscription), in force or paused for a payment.
+  if (ent.social?.plan || ent.social?.pausedPlan) return true;
   return ent.addonModules?.callAssistant === true || ent.addonModulesPaused?.callAssistant === true;
 }
 
@@ -52,7 +55,7 @@ export const OPEN_WITHOUT_PLAN: readonly string[] = [
   "/api/auth", "/api/entitlements",
   // Buying: plans and the cart (checkout, portal, change plan, add-ons, the webhook), à la carte, the Call
   // Assistant's own subscription, invoices and payment methods, the founding offer, the trial-code invite.
-  "/api/stripe", "/api/alacarte", "/api/call-assistant/billing", "/api/billing", "/api/pricing",
+  "/api/stripe", "/api/alacarte", "/api/call-assistant/billing", "/api/social/billing", "/api/billing", "/api/pricing",
   "/api/beta-codes/redeem", "/api/beta-codes/status",
   // The CRM is its own product with its own gate (server/crm/*).
   "/api/crm",
