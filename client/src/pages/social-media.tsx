@@ -1188,7 +1188,15 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                   /* Retry / Move to drafts / Duplicate / Delete belong to the Posts list; Analytics and Inbox only read published posts. */
                   more={publishedView ? undefined : {
                     duplicate: () => void duplicate(p),
-                    remove: () => { onEditDraft(p.id, undefined); mutation.mutate({ path: `/posts/${p.id}${p.business_id ? `?businessId=${p.business_id}` : "?"}`, method: "DELETE", success: "Post deleted" }); },
+                    remove: () => {
+                      onEditDraft(p.id, undefined);
+                      mutation.mutate(
+                        { path: `/posts/${p.id}${p.business_id ? `?businessId=${p.business_id}` : "?"}`, method: "DELETE", success: "Post deleted" },
+                        // latestPostsFirst keeps a freshly-made post from the local list until the server list
+                        // catches up; once the deletion lands the server list will never carry it again.
+                        { onSuccess: () => setLatestPosts((ls) => ls.filter((x) => x.id !== p.id)) },
+                      );
+                    },
                   }}
                 />
               ))}
