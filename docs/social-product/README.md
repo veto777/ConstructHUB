@@ -200,5 +200,6 @@ To see the prerendered pages: `npm run build`, then look in `dist/public/prerend
 - **Trial-ending notice**: Stripe's, not the app's (see Billing).
 - **Screenshots**: the landing page shows real screens of the social host taken on a fictional sample
   brand (`client/public/feature-shots/socialSuite-*`).
-- **Signed-in pages were checked with a mocked API only** (routing and rendering). Checkout, the
-  webhook and the OAuth hand-off have unit tests but have not been run against Stripe or a network.
+- **Signed-in pages**: `e2e/social-product.spec.ts` walks them against the dev server on the social host
+  (sign-up → verify → plan picker → welcome → brand → every suite view). Checkout, the webhook and the
+  OAuth hand-off have unit tests but have not been run against Stripe or a network.
