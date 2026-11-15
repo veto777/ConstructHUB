@@ -34,8 +34,11 @@ test(`lost ${draft ? "draft" : "post"} response survives navigation and reload w
         id: crypto.randomUUID(), state: body.draft ? "draft" : "queued", due_at: new Date().toISOString(),
         payload: { post: { content: { platform: d.platform, text: body.tweaks[d.platform] || body.text, mediaUrls: body.mediaUrls } } },
       })));
-      // Simulate commit succeeding, with the first response lost on the network.
+      // The commit succeeds every time; the CONFIRMATION is what is lost. First the network drops the answer —
+      // the client's own deploy-retry (queryClient sendThroughRestart) re-sends it by itself — then a 500 after
+      // the commit: the app cannot know the post was accepted, so it keeps the submission for a manual retry.
       if (requests.length === 1) return route.abort("failed");
+      if (requests.length === 2) return route.fulfill({ status: 500, json: { message: "The answer was lost" } });
       return route.fulfill({ json: { posts: accepted.get(body.requestId) } });
     }
     if (path === "/api/social/businesses") return route.fulfill({ json: { items: [{ id: 1, business_name: "Recovery fixture" }], total: 1 } });
@@ -77,13 +80,14 @@ test(`lost ${draft ? "draft" : "post"} response survives navigation and reload w
   await openView(page, "compose");
   await expect(retry).toHaveCount(0);
   await expect(page.getByLabel("Post text", { exact: true })).toHaveValue("");
-  expect(requests).toHaveLength(2);
+  expect(requests).toHaveLength(3); // the dropped answer, the client's own resend, and the manual retry
   expect(requests[1]).toEqual(requests[0]);
+  expect(requests[2]).toEqual(requests[0]);
   expect([...accepted.values()].flat()).toHaveLength(2);
   await page.getByLabel("Post text", { exact: true }).fill("A separate new post");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
-  await expect.poll(() => requests.length).toBe(3);
-  expect(requests[2].requestId).not.toBe(requests[0].requestId);
+  await expect.poll(() => requests.length).toBe(4);
+  expect(requests[3].requestId).not.toBe(requests[0].requestId);
 });
 }
 
@@ -212,6 +216,8 @@ test("connect, compose, schedule, approve an AI draft, configure automatic mode,
         lastError: null,
         limits: { perDay: 3, usedToday: 0, sharedLimitReached: false, maxBytes: 1, maxWaitingFiles: 1, fileTypes: [] },
       };
+    else if (path === "/api/social/inbox/unread") result = { unread: 0 }; // the menu's badge (components/social-tool/nav.ts useInboxUnread)
+    else if (path === "/api/social/accounts/health") result = { accounts: [] }; // the per-account health table (components/social-accounts.tsx)
     else if (path === "/api/social/uploads") result = { presignedUrl: "https://example.com/fixture-upload", publicUrl: "https://example.com/uploaded-fixture.jpg" };
     else if (path === "/api/social/posts") {
       const p = {
@@ -590,7 +596,9 @@ test("all-clients calendar keeps saved data under a strip with Retry when a refr
   await page.route("**/api/social**", route => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/social/calendar") {
-      if (calendarDown) return route.abort();
+      // A 500 with the app's own error shape is not one of the gateway answers the client retries through a
+      // deploy (queryClient sendThroughRestart), so the failed poll surfaces at once instead of ~60 s later.
+      if (calendarDown) return route.fulfill({ status: 500, json: { message: "calendar fixture down" } });
       return route.fulfill({ json: { posts: [queued], total: 1 } });
     }
     if (path === "/api/social/businesses") return route.fulfill({ json: { items: TWO_BUSINESSES, total: 2 } }); // one business turns ?business=all into that business (97c227e5)
