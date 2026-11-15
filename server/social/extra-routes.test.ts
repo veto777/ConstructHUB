@@ -123,7 +123,7 @@ describe.skipIf(!process.env.DATABASE_URL)("writing help, import and webhooks ro
     const calls = modelCalls.length;
     const over = await call("POST", `/write/edit?businessId=${business}`, pro, { action: "shorter", text: "We open at 7 on Saturday with warm sourdough." });
     expect(over.status).toBe(429);
-    expect(over.body.message).toMatch(/used today’s writing help/);
+    expect(over.body.message).toMatch(/used all of today’s writing help for this one.*raise the daily limit in Auto mode/);   // a main-site account: the shared daily budget's own answer
     expect((await call("POST", `/write?businessId=${business}`, pro, { topic: "We open at 7 on Saturday, warm sourdough", platforms: [] })).status).toBe(429);
     expect(modelCalls.length).toBe(calls);                                     // the model is never called past the budget
     expect((await call("GET", `/brand-voice?businessId=${business}`, pro)).body.today).toEqual({ limit: 4, used: 4 });
