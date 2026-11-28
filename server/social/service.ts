@@ -38,7 +38,10 @@ import { oauthBaseUrl } from "../site-context";
 import { postLog, snippet, socialLog, pruneSocialLog } from "./log";
 import { runMetricsJob } from "./metrics";
 import { autoPostPrompt, usableVoice } from "./writer-prompt";
-import { takeSocialAiBudget } from "./ai-budget";
+import { takeSocialAiBudget, socialAccountDaily } from "./ai-budget";
+import { socialOnlyPlan } from "./plan-features";
+/** Auto mode's default drafts a day for one brand (autoSchema aiDailyBudget): what an account's total allows per brand. */
+const AUTO_DRAFTS_PER_BRAND = 3;
 import { deliverDueWebhooks, installWebhookEmitter } from "./webhooks";
 export async function disconnect(userId: number, req: any, businessId: number | null = null) {
   // An Outstand connection also lets go of the accounts at Outstand (best effort; ours are deleted either way).
@@ -704,7 +707,13 @@ export async function generateDue(
     }
   }
   // Both daily budgets (./ai-budget.ts), shared with the composer's writing help.
-  const budget = await takeSocialAiBudget(userId, businessId, s.aiDailyBudget);
+  // On a ConstructHUB Social plan the account's total grows with its brands, so auto mode on many brands is
+  // not stopped at the shared default (30 brands on a daily cadence need 30 drafts a day).
+  const socialOnly = socialOnlyPlan(await getEntitlements(userId));
+  const accountDaily = socialOnly
+    ? socialAccountDaily(AUTO_DRAFTS_PER_BRAND, (await pool.query("SELECT count(*)::int n FROM business_locations WHERE user_id=$1", [userId])).rows[0]?.n ?? 1)
+    : undefined;
+  const budget = await takeSocialAiBudget(userId, businessId, s.aiDailyBudget, accountDaily);
   if (budget !== "ok") throw new SocialError(budget === "business" ? "You’ve used all of today’s writing help. It resets tomorrow." : "Your account has used all of today’s writing help. It resets tomorrow.", 429);
   const voice = usableVoice(row.brand_voice);
   // An account on a ConstructHUB Social plan alone can be any business; every other account keeps the contractor

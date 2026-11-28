@@ -179,8 +179,13 @@ describe("the daily budgets", () => {
     const taken: unknown[][] = [];
     budgetDeps.takeBudget = async (...a) => { taken.push(a); return true; };
     budgetDeps.takeAccountBudget = async (...a) => { taken.push(a); return true; };
-    expect(await takeSocialComposerBudget(7, 3, 50)).toBe("ok");
-    expect(taken).toEqual([[composerBudgetKey(7, 3), 50, 1, 86_400_000], [7, "social-ai:7", ownerDailyBudget(), 1, 86_400_000]]);
+    // The account's total is the plan's number for each brand it has (5 brands on Pro: 250), on the composer's own key.
+    expect(await takeSocialComposerBudget(7, 3, 50, 5)).toBe("ok");
+    expect(taken).toEqual([[composerBudgetKey(7, 3), 50, 1, 86_400_000], [7, "social-ai-composer-account:7", 250, 1, 86_400_000]]);
+    // Never under the shared default, whatever the plan's number.
+    taken.length = 0;
+    expect(await takeSocialComposerBudget(7, 3, 3)).toBe("ok");
+    expect(taken[1]).toEqual([7, "social-ai-composer-account:7", Math.max(ownerDailyBudget(), 3), 1, 86_400_000]);
   });
   it("names the composer's allowance when it is used up, and the owner budget when that is the one that binds", async () => {
     let account = 0;
@@ -306,7 +311,7 @@ describe("the composer's own allowance on a social plan", () => {
     writerDeps.socialPlan = async () => "pro";
     const m = use(fakeModel("=== POST 1 ===\nWe open at 7 on Saturday with warm sourdough."));
     await writePost(7, 3, topic);
-    expect(composer).toEqual([[7, 3, 50]]);
+    expect(composer.map((c) => c.slice(0, 3))).toEqual([[7, 3, 50]]);
     expect(shared).toEqual([]);                                            // the shared budget auto mode uses is untouched
     expect(m.calls).toHaveLength(1);
   });
@@ -315,7 +320,7 @@ describe("the composer's own allowance on a social plan", () => {
     writerDeps.socialPlan = async () => "agency";
     use(fakeModel("=== POST 1 ===\nWe open at 7 on Saturday with warm sourdough."));
     await writePost(7, 3, topic);
-    expect(composer).toEqual([[7, 3, 200]]);
+    expect(composer.map((c) => c.slice(0, 3))).toEqual([[7, 3, 200]]);
   });
   it("keeps the shared daily budget for a main-site account (no social plan)", async () => {
     writerDeps.socialPlan = async () => null;
