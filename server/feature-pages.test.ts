@@ -119,7 +119,9 @@ describe("feature page registry", () => {
     }
     const referenced = new Set(Object.values(FEATURE_SCREENS).flat().map((s) => s.src));
     const shotsDir = path.join(root, "client/public/feature-shots");
-    const orphans = fs.readdirSync(shotsDir).filter((f) => f.endsWith(".webp") && !referenced.has(`/feature-shots/${f}`));
+    const orphans = fs.readdirSync(shotsDir).filter((f) => f.endsWith(".webp") && !referenced.has(`/feature-shots/${f}`))
+      // The social host's landing page shows these itself (client/src/social-site), outside the feature-page registry.
+      .filter((f) => !f.startsWith("socialSuite-"));
     expect(orphans).toEqual([]);
   });
 
