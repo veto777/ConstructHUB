@@ -21,6 +21,8 @@ import {
   type ModuleKey,
   type PlanKey,
 } from "@shared/plans";
+import { SOCIAL_PLANS, socialCountLabel, socialPlanForModule, socialPriceLabel } from "@shared/social-plans";
+import { isSocialSite } from "@/lib/site";
 
 /** The server's 402 body for "your plan doesn't include this" (server/entitlements.ts → sendPlanRequired). */
 export type PlanRequiredBody = { code: "plan_required"; requiredPlan: PlanKey; message: string };
@@ -166,6 +168,9 @@ function SavedConnections({ module }: { module: ModuleKey }) {
 const dollars = (cents: number) =>
   `$${(cents / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 
+/** What the social host calls a module where its own word differs (plural names: "… come with …"). */
+const SOCIAL_MODULE_NAMES: Partial<Record<ModuleKey, string>> = { agencyWorkspace: "Team members and client workspaces" };
+
 /**
  * Honest upgrade card for an Agency-only module: what the server said, what the module does, and a way to
  * the pricing page. `error` is the query/mutation error that carried the 402; without one the card is built
@@ -184,6 +189,38 @@ export function PlanRequired({ module, error, className }: { module: ModuleKey; 
   const headingId = `plan-required-${module}`;
   // The iPhone apps sell nothing: no plan, price or upgrade — just that it isn't on this account.
   if (inNativeApp()) return <AppLocked name={MODULE_NAMES[module]} testId={`plan-required-${module}`} />;
+  // On ConstructHUB Social's host the plans on sale are the social ones (shared/social-plans.ts), picked on /plans.
+  const socialPlan = isSocialSite() ? socialPlanForModule(module) : null;
+  if (socialPlan) {
+    const sp = SOCIAL_PLANS[socialPlan];
+    const name = SOCIAL_MODULE_NAMES[module] ?? MODULE_NAMES[module];
+    return (
+      <Card role="region" aria-labelledby={headingId} className={className} data-testid={`plan-required-${module}`}>
+        <CardHeader className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Lock className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
+            <h2 id={headingId} className="text-base font-semibold leading-none tracking-tight">{name}</h2>
+            <Badge variant="secondary">{sp.name} plan</Badge>
+          </div>
+          <p className="text-sm" data-testid="text-plan-required-message">
+            {paymentNeeded
+              ? `Your last payment didn't go through, so ${name} is paused. Update your card in Settings and it turns back on by itself.`
+              : `${name} ${SOCIAL_MODULE_NAMES[module] ? "come" : "comes"} with the ${sp.name} plan.`}
+          </p>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <p className="text-sm">
+            {sp.name} plan: {socialPriceLabel(socialPlan)} a month, {socialCountLabel(sp.limits.brands, "brand").toLowerCase()} and {socialCountLabel(sp.limits.connectedAccounts, "connected account").toLowerCase()}.
+          </p>
+          <Button asChild className="w-full sm:w-auto">
+            {paymentNeeded
+              ? <Link href="/settings" data-testid="link-plan-required-billing">Update card</Link>
+              : <Link href="/plans" data-testid="link-plan-required-pricing">See plans</Link>}
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
   return (
     <Card role="region" aria-labelledby={headingId} className={className} data-testid={`plan-required-${module}`}>
       <CardHeader className="space-y-2">
