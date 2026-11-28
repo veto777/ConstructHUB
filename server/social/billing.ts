@@ -17,6 +17,7 @@
  * The plan is read from the subscription's items (prices we created by lookup key from shared/social-plans.ts),
  * never from anything the browser sent. A subscription that names no social plan grants nothing.
  */
+import { socialSeats } from "./team";
 import type Stripe from "stripe";
 import type { Express, Request, Response } from "express";
 import { pool } from "../db";
@@ -257,8 +258,10 @@ export function registerSocialBillingRoutes(app: Express, deps: SocialBillingDep
       const user = (req as any).user;
       res.setHeader("Cache-Control", "no-store");
       if (!user) return res.status(401).json({ message: "Login required" });
-      const [row, access] = await Promise.all([socialSubscriptionRow(user.id), socialAccess(user.id)]);
-      res.json({ ...socialSubscriptionSummary(row), access });
+      const [row, access, team] = await Promise.all([socialSubscriptionRow(user.id), socialAccess(user.id), socialSeats(user.id, (req as any).session?.agencyOwner)]);
+      // `team`: the agency workspaces this account has a seat in (./team.ts) — the router lets a member in on the
+      // owner's plan. It describes; the access itself is decided per request by the agency middleware.
+      res.json({ ...socialSubscriptionSummary(row), access, team });
     } catch (err: any) {
       deps.sendStripeError(res, err);
     }

@@ -7,6 +7,7 @@ import { GoogleError } from '../gbp/client';
 import { requestAccess } from './routes';
 import { camel, clientAccess, filters, listLocations, locationAccess, locationFilter, locationJoin, missing, requireWrite } from './access';
 import { firstZodMessage, locationUpdateInput } from '../route-guards';
+import { socialSeatAccess } from '../social/team';
 const sitescanList=z.object({
   status:z.enum(['','queued','running','completed','failed']).default(''),
   locationId:z.coerce.number().int().positive().max(2147483647).optional(),
@@ -88,6 +89,15 @@ export function registerAgencyAccess(app:Express) {
         }
         const {rows:[settings]}=member||f.clientId?{rows:[]}:await pool.query('SELECT settings,next_at,last_error FROM social_settings WHERE user_id=$1',[a.owner]);
         return void res.json({connected:!!connection,accounts,settings:settings?.settings,nextAt:settings?.next_at,lastError:settings?.last_error,posts,total:posts[0]?.total??0});
+      }
+      // The Social suite for a team member (server/social/team.ts): a closed list of routes, each for one brand the
+      // member's clients and role allow. Only then do the social routes run as the workspace owner; the member's own
+      // billing stays the member's ("self"), and everything else under /api/social is 404 for a member, as before.
+      if(member&&/^\/api\/social(\/|$)/i.test(req.path)) {
+        const seat=await socialSeatAccess(a,req,res);
+        if(seat==='answered')return;
+        if(seat==='owner')res.locals.agencyOwner=a.owner;
+        return next();
       }
       if(req.method==='POST'&&['/api/citations/campaigns','/api/sitescan','/api/sitescan/schedule'].includes(req.path)&&(member||req.body.locationId)) {
         const id=z.coerce.number().int().positive().parse(req.body.locationId);await locationAccess(a,id,true);res.locals.agencyOwner=a.owner;return next();

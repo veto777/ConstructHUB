@@ -9,9 +9,11 @@
  *                with one →   / is the Social suite (/social-media/*), inside the tool shell with the product's
  *                             own wordmark; /welcome (first brand → accounts → first post), /brands, /settings,
  *                             /plans (change plan), /agency (Agency: team and clients)
+ *                a seat   →   a member of an Agency owner's workspace needs no plan: the workspace list, then the
+ *                             suite on the owner's brands (the server decides which, on every request)
  *   any other path belongs to the main site: the browser is sent to the same path there.
  */
-import { Suspense, useEffect, type ReactNode } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { Link, Redirect, useLocation, useSearch } from "wouter";
 import { Settings } from "lucide-react";
 import { SidebarProvider } from "@/components/ui/sidebar";
@@ -72,7 +74,7 @@ function usePublicHead(path: string, enabled: boolean) {
 }
 
 /** The Social suite's frame: the shared tool shell with the product's wordmark and its own controls and footer. */
-function SocialShell({ children }: { children: ReactNode }) {
+function SocialShell({ children, seat = false, team = false }: { children: ReactNode; seat?: boolean; team?: boolean }) {
   const controls = (
     <>
       <NotificationBell />
@@ -85,8 +87,10 @@ function SocialShell({ children }: { children: ReactNode }) {
   );
   const footer = (
     <footer className="flex flex-wrap items-center justify-center gap-x-2 gap-y-2 border-t border-border/30 px-4 py-4 text-xs text-muted-foreground" data-testid="footer-social-app">
-      <Link href="/brands" className="transition-colors hover:text-foreground" data-testid="link-social-app-brands">Brands</Link>
-      <span className="mx-2 text-border">&middot;</span>
+      {!seat && <><Link href="/brands" className="transition-colors hover:text-foreground" data-testid="link-social-app-brands">Brands</Link>
+      <span className="mx-2 text-border">&middot;</span></>}
+      {(seat || team) && <><Link href="/agency" className="transition-colors hover:text-foreground" data-testid="link-social-app-workspace">{seat ? "Workspace" : "Team and clients"}</Link>
+      <span className="mx-2 text-border">&middot;</span></>}
       <Link href="/settings" className="transition-colors hover:text-foreground">Settings</Link>
       <span className="mx-2 text-border">&middot;</span>
       <a href="mailto:support@constructhub.us" className="transition-colors hover:text-foreground">support@constructhub.us</a>
@@ -120,6 +124,38 @@ function WritingUpgrade({ account }: { account: SocialAccount }) {
         It comes with the {plan.name} plan ({socialPriceLabel(plan.key)} a month){account.planName ? `. You are on ${account.planName}` : ""}.
       </p>
       <Link href="/plans" className="mt-4 inline-flex h-10 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground" data-testid="link-social-writing-plans">See the plans</Link>
+    </div>
+  );
+}
+
+/** No plan of their own, but a seat in an Agency owner's workspace: open it (the owner's plan covers the seat). */
+function SeatWorkspaces({ seats }: { seats: NonNullable<SocialAccount["team"]>["seats"] }) {
+  const [busy, setBusy] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  const open = async (owner: number) => {
+    setBusy(owner); setError("");
+    try {
+      await apiRequest("POST", "/api/agency/workspace", { owner });
+      queryClient.clear();
+      window.location.assign("/social-media");
+    } catch { setError("That workspace could not be opened. Ask its owner to check your access."); setBusy(null); }
+  };
+  return (
+    <div className="mx-auto max-w-xl p-6" data-testid="social-seat-workspaces">
+      <h1 className="text-xl font-semibold">{SOCIAL_PRODUCT_NAME}</h1>
+      <p className="mt-3 text-sm text-muted-foreground">You are on the team of {seats.length === 1 ? "this workspace" : "these workspaces"}. Open one to work on its brands. Its owner's plan covers you.</p>
+      <ul className="mt-4 space-y-2">
+        {seats.map((w) => (
+          <li key={w.owner} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4" data-testid={`social-seat-${w.owner}`}>
+            <span className="min-w-0"><span className="font-medium">{w.name}</span> <span className="text-sm text-muted-foreground">· your role: {w.role}</span></span>
+            <button type="button" disabled={busy !== null} onClick={() => void open(w.owner)} className="inline-flex h-10 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-60" data-testid={`button-open-seat-${w.owner}`}>{busy === w.owner ? "Opening…" : "Open"}</button>
+          </li>
+        ))}
+      </ul>
+      {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
+      <p className="mt-6 text-sm text-muted-foreground">
+        Want brands of your own? <Link href="/plans" className="underline">See the plans</Link>. <button type="button" className="underline" onClick={() => void signOutOfSocial()}>Sign out</button>
+      </p>
     </div>
   );
 }
@@ -168,10 +204,21 @@ function SocialSiteRoutes({ user }: { user: Me }) {
   if (location === "/settings") return page(<SocialSettingsPage {...own} />);
   if (location === "/plans") return page(<SocialPlansPage {...own} />);
 
+  // A team member with an Agency owner's workspace open works on that owner's brands, on the owner's plan: no plan
+  // picker, no brands or billing of the owner's. Which brands and which actions is the server's answer, per request.
+  const seats = acct?.team?.seats ?? [];
+  const seat = acct?.team?.acting ?? null;
+  if (seat) {
+    if (location === "/agency") return <SocialShell seat><AgencyPage /></SocialShell>;
+    if (!location.startsWith("/social-media")) return <Redirect to="/social-media" />;
+    return <SocialShell seat><SocialMediaPage /></SocialShell>;
+  }
+
   // No plan (or the subscription could not be read): the plan picker — except right after checkout, where the
-  // getting-started page waits for Stripe's confirmation.
+  // getting-started page waits for Stripe's confirmation — and except for a team member, who picks the workspace.
   if (!acct?.access.active) {
     if (location === "/welcome" && params.get("checkout") === "success") return page(<SocialWelcomePage {...own} />);
+    if (seats.length) return page(<SeatWorkspaces seats={seats} />);
     return page(<SocialPlansPage {...own} />);
   }
 
@@ -180,11 +227,12 @@ function SocialSiteRoutes({ user }: { user: Me }) {
   if (location === "/brands") return page(<SocialBrandsPage {...own} />);
   if (location === "/") return <Redirect to={noBrands ? "/welcome" : "/social-media"} />;
   if (location === "/agency") {
-    if (!acct.access.features.team) return <Redirect to="/settings" />;
-    return <SocialShell><AgencyPage /></SocialShell>;
+    // An account with a plan of its own and a seat elsewhere switches workspace here too.
+    if (!acct.access.features.team && !seats.length) return <Redirect to="/settings" />;
+    return <SocialShell team><AgencyPage /></SocialShell>;
   }
   // The suite works on a brand: with none yet, start with the first one.
   if (noBrands && location !== "/social-media/guides") return <Redirect to="/welcome" />;
   if (location === "/social-media/auto" && !acct.access.features.writing) return <SocialShell><WritingUpgrade account={acct} /></SocialShell>;
-  return <SocialShell><SocialMediaPage /></SocialShell>;
+  return <SocialShell team={acct.access.features.team || seats.length > 0}><SocialMediaPage /></SocialShell>;
 }

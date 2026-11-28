@@ -22,6 +22,11 @@ export type SocialAccount = {
     accounts: { used: number; limit: number };
     features: { writing: boolean; team: boolean; api: boolean; queue?: boolean; bulk?: boolean };
   };
+  /** Agency workspaces this account has a seat in (server/social/team.ts), and the one open in this session. */
+  team?: {
+    seats: { owner: number; name: string; role: string }[];
+    acting: { owner: number; name: string; role: string; brands: number; features: { writing: boolean; queue: boolean } } | null;
+  };
 };
 
 export const SOCIAL_ACCOUNT_KEY = ["/api/social/billing/subscription"] as const;

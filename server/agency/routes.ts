@@ -201,6 +201,16 @@ export function registerAgencyRoutes(app:Express) {
   // agency.tsx Locations tab, AgencyWorkspace strip — site-scan.tsx.
   route('get','/dashboard',async(req,res,a)=>res.json(await dashboard(a,filters.parse(req.query))));
   route('get','/locations/:id',async(req,res,a)=>res.json(await locationAccess(a,positiveId.parse(req.params.id))));
+  // One location (a brand on the social host) into a client workspace, or out of one (clientId null), at once: the
+  // same change as the queued bulk "Assign client", for the owner or an admin. It decides which members see the
+  // location, so taking it out of every client needs all-client access. social-site/brands.tsx.
+  route('put','/locations/:id/client',async(req,res,a)=>{
+    requireAdmin(a);const id=positiveId.parse(req.params.id),b=z.object({clientId:positiveId.nullable()}).strict().parse(req.body);
+    await locationAccess(a,id,true);
+    if(b.clientId===null)requireAllClients(a);else await clientAccess(a,b.clientId);
+    await pool.query('UPDATE business_locations SET agency_client_id=$3 WHERE user_id=$1 AND id=$2',[a.owner,id,b.clientId]);
+    await logActivity(req,a.owner,'agency.location_assigned',{actorId:a.actor,locationId:id,clientId:b.clientId});res.json({ok:true});
+  });
   route('post','/bulk',async(req,res,a)=>{
     const b=bulkInput.parse(req.body);
     if(b.action==='guard'&&!guardRecentAuthOk(req,a.actor))return res.status(403).json({reauth:true,message:'Verify your identity to change Profile Watch mode'});

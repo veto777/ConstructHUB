@@ -127,6 +127,12 @@ const VIEW_HEAD: Record<SocialView, [string, string]> = {
   guides: ["Guides", "Step-by-step help for Social Media."],
 };
 
+/** Is this session working in someone else's agency workspace (GET /api/agency/me: owner ≠ the signed-in account)? */
+function useAgencySeat(): boolean {
+  const { data } = useQuery<any>({ queryKey: ["/api/agency/me"], staleTime: 60_000 });
+  return !!data && typeof data.owner === "number" && data.owner !== data.actor;
+}
+
 export default function SocialMediaPage() {
   const [business, setBusiness] = useUrlParam("business");
   const [tab] = useUrlParam("tab");
@@ -188,6 +194,11 @@ export default function SocialMediaPage() {
   // instead of a page that asks for a choice it cannot show (owner, 2026-10-13: "doesnt let you choose anything").
   const onlyId = businesses.data?.total === 1 && businesses.data?.items?.length === 1 ? String(businesses.data.items[0].id) : null;
   useEffect(() => { if (business === "all" && onlyId) setBusiness(onlyId, true); }, [business, onlyId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A team member in an agency owner's workspace works on one brand at a time (the server delegates per brand,
+  // never the owner's all-brands views): "all" opens the first brand the member may see.
+  const seat = useAgencySeat();
+  const firstId = businesses.data?.items?.[0] ? String(businesses.data.items[0].id) : null;
+  useEffect(() => { if (seat && business === "all" && firstId) setBusiness(firstId, true); }, [seat, business, firstId]); // eslint-disable-line react-hooks/exhaustive-deps
   // The "i" beside the title explains the view that is open (shared/help/entries/tools/social-media.<view>.ts);
   // the overview and the guides carry the feature's own entry.
   const helpKey = view === "overview" || view === "guides" ? "social-media" : `social-media.${view}`;
@@ -245,6 +256,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
   const [calendarDate, setCalendarDate] = useState("");
   const [sourceOffset, setSourceOffset] = useState(0), [sourceSearch, setSourceSearch] = useState("");
   const [mediaOffset, setMediaOffset] = useState(0), [mediaSearch, setMediaSearch] = useState("");
+  const seat = useAgencySeat();
   const scope = businessId ? `businessId=${businessId}` : "";
   // ?post=<id>: one post, where a Logs line's "Open post" lands (Posts view only).
   const [postParam, setPostParam] = useUrlParam("post");
@@ -738,11 +750,16 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
       {tab === "analytics" && <SocialAnalytics businessId={businessId} business={all ? "all" : String(businessId)} all={all} />}
       {tab === "analytics" && <p className="text-sm g-text-2">Every published post&rsquo;s own numbers, and deleting a post from its network, are under <Link className="g-link" href={socialHref("posts", all ? "all" : String(businessId), { state: "published" })}>Posts → Published</Link>.</p>}
       {tab === "inbox" && <SocialInbox businessId={businessId} business={all ? "all" : String(businessId)} all={all} accounts={all ? [] : accounts} />}
-      {!all && tab === "accounts" && data?.native && (
+      {!all && tab === "accounts" && seat && (
+        <Notice tone="info" title="Accounts" testId="notice-social-seat-accounts">
+          The workspace owner connects the accounts and chooses where this brand posts. You can see how each one is doing here.
+        </Notice>
+      )}
+      {!all && tab === "accounts" && !seat && data?.native && (
         <SocialConnect via="native" blueskyAuth={data.native.blueskyAuth} businessId={businessId} networks={data.native.networks} accounts={data?.provider === "native" ? accounts : []} connected={data?.provider === "native" && !!data?.connected} />
       )}
       {!all && (tab === "overview" || view === "analytics") && data?.native && data?.provider === "native" && accounts.length > 0 && <SocialAccountStats businessId={businessId} />}
-      {!all && tab === "accounts" && !data?.native && data?.outstand && (
+      {!all && tab === "accounts" && !seat && !data?.native && data?.outstand && (
         <SocialConnect businessId={businessId} networks={data.outstand.networks} accounts={data?.provider === "outstand" ? accounts : []} connected={data?.provider === "outstand" && !!data?.connected} />
       )}
 

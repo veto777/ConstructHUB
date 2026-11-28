@@ -60,6 +60,27 @@ The posting schedule and its queue (Pro, Agency) and outbound webhooks (Agency) 
 (`server/social/queue.ts`, `server/social/webhooks.ts`) and named in the plan lists
 (`shared/social-plans.ts` SOCIAL_COMPARISON and socialPlanBullets).
 
+## Team seats (Agency)
+
+A member the owner adds under `/agency` → Team needs no plan. `server/social/team.ts` is the one place that decides
+what a member may do in the suite; the agency middleware (`server/agency/middleware.ts`) asks it on every request and
+only then lets the social routes run as the workspace owner (`res.locals.agencyOwner`, read by `route()` in
+`server/social/routes.ts`). The workspace comes from the session (`POST /api/agency/workspace`), the membership from
+the database each time; nothing is read from the browser.
+
+- Which brands: the agency model's (`locationAccess`): a brand in a client the member is given, or every brand with
+  "All clients". The owner puts a brand in a client on `/brands` (`PUT /api/agency/locations/:id/client`).
+- The owner's plan must include the agency workspace and Social; its modules, caps and writing allowance apply.
+- Viewer: reads. Manager: posts (compose, schedule, queue, approve, cancel, retry, delete, uploads, writing help,
+  import, answering comments). Admin: also auto mode, the posting schedule, "About this brand", sources, deleting a
+  published post or a comment on its network.
+- Owner only (404 for a member): connecting and disconnecting accounts, a brand's post-to list, bulk across brands,
+  webhooks, YouTube, adding brands. Billing, plans, API keys and settings are always the signed-in account's own.
+- A member always works on one brand (`?businessId=`); the all-brands views are the owner's.
+- Who did it: `account_activity` of the owner, kind `social.team_action` (`actorId`); the social log has no person column.
+- A seat in a Social-only workspace does not open the main platform (`agencySeat()` in `server/platform-access.ts`).
+- Tests: `server/social/team.test.ts`.
+
 ## Billing
 
 A social plan is its own Stripe subscription on the account's one Stripe customer, like the CRM's:

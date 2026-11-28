@@ -52,6 +52,7 @@ import { accountCapMessage, assertAccountRoom, connectedAccountCount, trimOverCa
 import { getEntitlements } from "../entitlements";
 import { tenantFor } from "./outstand";
 import { requireSocialFeature } from "./plan-features";
+import { actingOwner, brandAccountIds, isSeatRequest } from "./team";
 // Curated, field-specific messages. Raw Zod text is never echoed; custom
 // refinements (written for people) pass through as-is.
 const fieldMessages: Record<string, string> = {
@@ -119,6 +120,13 @@ export function registerSocialRoutes(
   // socialPublishing): every route answers 401/402 before touching a provider.
   // Extra middleware can gate a route further (autoPosts — the scheduled AI
   // generation, also Pro and up).
+  // Plan gates read the plan of the account the route works on: for a team member that is the workspace owner's
+  // (./team.ts), so the owner's plan, modules and caps apply to what the member does.
+  type Mw = (req: Request, res: Response, next: (err?: any) => void) => void;
+  const asOwner = (mw: Mw): Mw => (req, res, next) => {
+    if (!req.user || !isSeatRequest(req, res)) return mw(req, res, next);
+    return mw(Object.create(req, { user: { value: { ...req.user, id: actingOwner(req, res) } } }), res, next);
+  };
   const route = (
     method: "get" | "post" | "put" | "delete",
     path: string,
@@ -130,15 +138,18 @@ export function registerSocialRoutes(
       (req, res, next) => {
         if (auth(req, res)) next();
       },
-      requireModule("socialPublishing"),
-      ...extra,
+      asOwner(requireModule("socialPublishing")),
+      ...extra.map(asOwner),
       ...(method === "get" ? [] : [gate]),
       async (req, res) => {
         res.setHeader("Cache-Control", "no-store");
         try {
           const businessId = req.query?.businessId === undefined ? null : z.coerce.number().int().positive().parse(req.query.businessId);
-          await ownedBusiness(req.user!.id, businessId);
-          await fn(req, res, req.user!.id, businessId);
+          // The account the route works on: the signed-in one, or the workspace owner for a team member the agency
+          // middleware let through for this brand (./team.ts). Every handler below gets that id and nothing else.
+          const id = actingOwner(req, res);
+          await ownedBusiness(id, businessId);
+          await fn(req, res, id, businessId);
         } catch (e) {
           res
             .status(
@@ -243,7 +254,8 @@ export function registerSocialRoutes(
   // The Social Media page for the chosen business: connection state and accounts, auto-mode
   // settings, and the filtered post queue/calendar (plus the all-businesses calendar view).
   route("get", "", async(req,res,id,businessId)=>dashboard(req,res,id,businessId));
-  route("get", "/calendar", async(req,res,id,businessId)=>dashboard(req,res,id,businessId,true));
+  // A team member sees the calendar of the brand that is open, never every brand of the owner.
+  route("get", "/calendar", async(req,res,id,businessId)=>dashboard(req,res,id,businessId,!isSeatRequest(req,res)));
   // "Connect Facebook / Instagram / …": the network's own sign-in, through ConstructHUB's publishing account.
   route("post", "/outstand/connect", async (req, res, id, businessId) => {
     const { network } = z.object({ network: z.enum(CONNECTABLE) }).strict().parse(req.body);
@@ -338,6 +350,12 @@ export function registerSocialRoutes(
   route("post", "/native/refresh", async (_req, res, id, businessId) => res.json(await nativeRefresh(id, businessId)));
   // Stats, comments and deleting (./insights.ts) — for accounts connected through ConstructHUB Direct, admins only
   // until Meta approves the app, like the rest of Direct.
+  // A connection can serve several brands: a team member sees only the accounts this brand posts to.
+  const seatAccounts = async <T>(req: Request, res: Response, id: number, businessId: number | null, accounts: T[], key: (a: T) => string): Promise<T[]> => {
+    if (!isSeatRequest(req, res)) return accounts;
+    const mine = businessId ? await brandAccountIds(id, businessId) : new Set<string>();
+    return accounts.filter((a) => mine.has(key(a)));
+  };
   const direct = async (req: Request, id: number, businessId: number | null): Promise<NativeClient> => {
     if (!nativeNetworksFor(req.user).length) throw new SocialError("Not found", 404);
     const { client } = await connection(id, make, businessId);
@@ -362,7 +380,7 @@ export function registerSocialRoutes(
   });
   route("get", "/native/stats", async (req, res, id, businessId) => {
     const days = z.coerce.number().pipe(z.union([z.literal(7), z.literal(28)])).catch(28).parse(req.query.days);
-    res.json({ accounts: await accountStats(await direct(req, id, businessId), days as 7 | 28) });
+    res.json({ accounts: await seatAccounts(req, res, id, businessId, await accountStats(await direct(req, id, businessId), days as 7 | 28), (a) => a.accountId) });
   });
   route("get", "/native/posts/:postId/stats", async (req, res, id, businessId) => {
     const client = await direct(req, id, businessId);
@@ -505,7 +523,10 @@ export function registerSocialRoutes(
   // The posting schedule and its queue, Analytics and the Inbox (./suite-routes.ts).
   registerSuiteRoutes(route, publicPost);
   // Accounts: each connected account's health (./accounts.ts), and disconnecting one of them without the rest.
-  route("get", "/accounts/health", async (_req, res, id, businessId) => res.json(await accountsHealth(id, businessId, make)));
+  route("get", "/accounts/health", async (req, res, id, businessId) => {
+    const health = await accountsHealth(id, businessId, make);
+    res.json({ ...health, accounts: await seatAccounts(req, res, id, businessId, health.accounts, (a) => a.id) });
+  });
   route("delete", "/accounts/:id", async (req, res, id, businessId) => res.json(await disconnectAccount(id, businessId, opaqueId.parse(req.params.id), req, make)));
   // Auto-posts settings (the schedule the worker publishes on) and on-demand AI
   // generation are the autoPosts module on top of the social tool.
@@ -538,7 +559,8 @@ export function registerSocialRoutes(
       .strict()
       .parse(req.body);
     const { client } = await connection(id, make, businessId);
-    const up = await client.startUpload(filename, id);
+    // The upload link belongs to the person who asked for it (a team member PUTs the file as themselves).
+    const up = await client.startUpload(filename, req.user!.id);
     // ConstructHUB Direct knows the public address now; Outstand gives an upload id to confirm after the PUT (then the address).
     res.json({ publicUrl: up.publicUrl, presignedUrl: up.presignedUrl, ...(up.uploadId ? { uploadId: up.uploadId, contentType: up.contentType ?? null } : {}) });
   });
