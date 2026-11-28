@@ -68,9 +68,21 @@ export function buildSocialSitemap(date = new Date().toISOString().slice(0, 10))
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
 }
 
-/** ConstructHUB Social's robots.txt: a public site — its pages may be crawled, its API and app may not. */
-export function socialRobotsTxt(): string {
-  return `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /social-media\nDisallow: /settings\nDisallow: /welcome\nDisallow: /plans\nDisallow: /brands\nDisallow: /agency\n\nSitemap: ${SOCIAL_BASE}/sitemap.xml\n`;
+/** Google's crawlers, as the main host's robots.txt names them. AdsBot ignores "*" and is named in its own group. */
+const GOOGLE_ROBOTS_AGENTS = ["Googlebot", "Googlebot-Image", "Googlebot-Video", "Googlebot-News", "Storebot-Google", "Google-InspectionTool", "GoogleOther"];
+const GOOGLE_ADS_ROBOTS_AGENTS = ["AdsBot-Google", "AdsBot-Google-Mobile"];
+
+/**
+ * ConstructHUB Social's robots.txt. Its public pages may be crawled, its API and app may not — by whom is what the
+ * bot firewall (server/bot-firewall.ts) actually lets in, so the file never invites a crawler that would get a 403:
+ * every crawler while BOT_PAGES_OPEN=1, otherwise Google only (the main host's policy; owner, 2026-10-16).
+ */
+export function socialRobotsTxt(pagesOpen: boolean = process.env.BOT_PAGES_OPEN === "1"): string {
+  const rules = `Allow: /\nDisallow: /api/\nDisallow: /social-media\nDisallow: /settings\nDisallow: /welcome\nDisallow: /plans\nDisallow: /brands\nDisallow: /agency\n`;
+  const sitemap = `Sitemap: ${SOCIAL_BASE}/sitemap.xml\n`;
+  if (pagesOpen) return `User-agent: *\n${rules}\n${sitemap}`;
+  const group = (agents: string[]) => `${agents.map((a) => `User-agent: ${a}\n`).join("")}${rules}`;
+  return `${group(GOOGLE_ROBOTS_AGENTS)}\n${group(GOOGLE_ADS_ROBOTS_AGENTS)}\nUser-agent: *\nDisallow: /\n\n${sitemap}`;
 }
 
 /** The hashed bundles a build's index.html loads (/assets/index-….js, /assets/index-….css). */
