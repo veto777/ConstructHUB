@@ -84,3 +84,11 @@ it("serves the app-review pages to any fetcher, and every page to TikTok's, but 
   expect(classifyRequest("/api/permits", "TikTokSpider/1.0")).toBe("bot");
   expect(classifyRequest("/api/auth/user", "python-requests/2.31")).toBe("bot");
 });
+
+it("BOT_PAGES_OPEN lets every crawler read pages, never the API", () => {
+  for (const ua of ["curl/8.5", "", "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)", "python-requests/2.31"]) {
+    expect(classifyRequest("/permits", ua, { pagesOpen: true }), ua).toBe("review");
+    expect(classifyRequest("/api/permits", ua, { pagesOpen: true }), ua).toBe("bot");
+    expect(classifyRequest("/permits", ua), ua).toBe("bot");
+  }
+});

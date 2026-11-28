@@ -63,11 +63,14 @@ const BOT_UA = /(?<!cu)bot\b|bot\/|crawl|spider|slurp|scrap|fetch|archiver|curl|
 export type FirewallVerdict = "machine" | "google" | "fake-google" | "meta-ad" | "review" | "bot" | "human";
 
 /** The user-agent half of the decision (pure; the Google IP check is separate). */
-export function classifyRequest(path: string, userAgent: string | undefined, opts: { hasApiKey?: boolean; allowMetaAds?: boolean; allowAppReview?: boolean } = {}): FirewallVerdict {
+export function classifyRequest(path: string, userAgent: string | undefined, opts: { hasApiKey?: boolean; allowMetaAds?: boolean; allowAppReview?: boolean; pagesOpen?: boolean } = {}): FirewallVerdict {
   if (MACHINE_PATHS.some((re) => re.test(path))) return "machine";
   if (KEYED_API.test(path) && opts.hasApiKey) return "machine";
   const ua = (userAgent ?? "").trim();
   if (GOOGLE_UA.test(ua)) return "google";
+  // BOT_PAGES_OPEN=1 (owner, 2026-11-28: "unblock for all bots for now until this is approved"): every page answers
+  // every crawler while TikTok's review runs. /api stays closed to them. Remove the variable to close pages again.
+  if (opts.pagesOpen && !path.startsWith("/api/")) return BOT_UA.test(ua) || !/^Mozilla\/5\.0 /.test(ua) ? "review" : "human";
   if (opts.allowAppReview !== false && (REVIEW_PAGES.test(path) || (TIKTOK_UA.test(ua) && !path.startsWith("/api/")))) {
     return BOT_UA.test(ua) || !/^Mozilla\/5\.0 /.test(ua) ? "review" : "human";
   }
@@ -150,6 +153,7 @@ export function botFirewall(req: Request, res: Response, next: NextFunction) {
     hasApiKey: /^Bearer (chub_|chdev_)/.test(auth) || typeof req.headers["x-api-key"] === "string",
     allowMetaAds: process.env.ALLOW_META_AD_CRAWLER !== "0",
     allowAppReview: process.env.ALLOW_APP_REVIEW_FETCH !== "0",
+    pagesOpen: process.env.BOT_PAGES_OPEN === "1",
   });
   if (verdict === "machine" || verdict === "meta-ad") return next();
   if (verdict === "bot") {
