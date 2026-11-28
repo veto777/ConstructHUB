@@ -47,18 +47,31 @@ const GOOGLE_HOST = /\.(googlebot\.com|google\.com|googleusercontent\.com)$/i;
 
 const META_AD_UA = /facebookexternalhit|meta-externalads|facebookcatalog/i;
 
+/**
+ * App review (owner, 2026-11-28, after TikTok refused the app: "The Website URL is invalid or inaccessible"): the
+ * networks' reviewers check the app's website, privacy policy, terms and data-deletion pages with their own
+ * fetchers, not a browser, and the 403 read to them as a dead site. Those four pages (marketing and legal text,
+ * nothing a scraper wants) are served to any user agent, and TikTok's own fetchers may read every page (never
+ * /api). Both stay under the per-IP rate limit. ALLOW_APP_REVIEW_FETCH=0 turns it off.
+ */
+const REVIEW_PAGES = /^\/(privacy|terms|data-deletion)?\/?$/;
+const TIKTOK_UA = /tiktok|bytedance|bytespider/i;
+
 /** Crawlers, scrapers, AI bots, HTTP libraries and automation. Anything not a browser that says what it is. */
 const BOT_UA = /(?<!cu)bot\b|bot\/|crawl|spider|slurp|scrap|fetch|archiver|curl|wget|httpie|python|aiohttp|httpx|go-http-client|java\/|okhttp|node-fetch|axios|undici|got\s*\(|libwww|lwp::|perl|ruby|php\/|guzzle|postman|insomnia|headless|phantomjs|puppeteer|playwright|selenium|webdriver|chrome-lighthouse|gptbot|chatgpt|oai-searchbot|claudebot|claude-web|anthropic|ccbot|bytespider|perplexity|cohere-ai|diffbot|ahrefs|semrush|mj12|dotbot|petalbot|bingbot|bingpreview|yandexbot|yandex\.com\/bots|baiduspider|duckduckbot|duckassistbot|applebot|sogou web spider|exabot|seznambot|facebookexternalhit|meta-external|twitterbot|linkedinbot|slackbot|discordbot|whatsapp\/|telegrambot|skypeuripreview|embedly|quora link preview|pinterestbot|redditbot|ia_archiver|screaming frog|sitebulb|netcraft|zgrab|masscan|nmap|nikto|sqlmap|nuclei|httrack|wpscan/i;
 
-export type FirewallVerdict = "machine" | "google" | "fake-google" | "meta-ad" | "bot" | "human";
+export type FirewallVerdict = "machine" | "google" | "fake-google" | "meta-ad" | "review" | "bot" | "human";
 
 /** The user-agent half of the decision (pure; the Google IP check is separate). */
-export function classifyRequest(path: string, userAgent: string | undefined, opts: { hasApiKey?: boolean; allowMetaAds?: boolean } = {}): FirewallVerdict {
+export function classifyRequest(path: string, userAgent: string | undefined, opts: { hasApiKey?: boolean; allowMetaAds?: boolean; allowAppReview?: boolean } = {}): FirewallVerdict {
   if (MACHINE_PATHS.some((re) => re.test(path))) return "machine";
   if (KEYED_API.test(path) && opts.hasApiKey) return "machine";
   const ua = (userAgent ?? "").trim();
-  if (!ua) return "bot";
   if (GOOGLE_UA.test(ua)) return "google";
+  if (opts.allowAppReview !== false && (REVIEW_PAGES.test(path) || (TIKTOK_UA.test(ua) && !path.startsWith("/api/")))) {
+    return BOT_UA.test(ua) || !/^Mozilla\/5\.0 /.test(ua) ? "review" : "human";
+  }
+  if (!ua) return "bot";
   if (META_AD_UA.test(ua) && opts.allowMetaAds !== false && !path.startsWith("/api/")) return "meta-ad";
   if (BOT_UA.test(ua)) return "bot";
   // Real browsers all say Mozilla/5.0; a bare "Something/1.0" is a program.
@@ -136,6 +149,7 @@ export function botFirewall(req: Request, res: Response, next: NextFunction) {
   const verdict = classifyRequest(req.path, ua, {
     hasApiKey: /^Bearer (chub_|chdev_)/.test(auth) || typeof req.headers["x-api-key"] === "string",
     allowMetaAds: process.env.ALLOW_META_AD_CRAWLER !== "0",
+    allowAppReview: process.env.ALLOW_APP_REVIEW_FETCH !== "0",
   });
   if (verdict === "machine" || verdict === "meta-ad") return next();
   if (verdict === "bot") {
