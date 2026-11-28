@@ -70,6 +70,14 @@ function Billing({ account }: { account: SocialAccount | undefined }) {
             <button type="button" className={BTN_OUTLINE} onClick={portal} disabled={busy} data-testid="button-social-billing-portal">{busy ? "Opening…" : "Card, invoices and cancelling"}</button>
           </div>
         </>
+      ) : plan && account.access.active && account.access.via === "social" ? (
+        <>
+          <p data-testid="text-social-comp-plan"><strong>{plan.name}</strong> plan, added to your account by ConstructHUB. There is no card on file and nothing is charged.</p>
+          <ul className="space-y-1 text-mkt-ink-soft" data-testid="list-social-usage">
+            <li>Brands: {account.access.brands.used} of {limitLabel(account.access.brands.limit)}</li>
+            <li>Connected accounts: {account.access.accounts.used} of {limitLabel(account.access.accounts.limit)}</li>
+          </ul>
+        </>
       ) : account.access.active && account.access.via !== "social" ? (
         <p className="text-mkt-ink-soft" data-testid="text-social-via-platform">
           {account.access.via === "admin" ? "This is an administrator account. It has everything, with no plan." : <>Social publishing comes with your ConstructHUB plan. Manage that plan on <a className={TEXT_LINK} href={mainSiteUrl("/settings?tab=billing")}>constructhub.us</a>.</>}

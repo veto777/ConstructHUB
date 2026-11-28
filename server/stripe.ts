@@ -959,7 +959,13 @@ export function registerStripeRoutes(app: Express) {
           const sub = event.data.object as Stripe.Subscription;
           if (isCallAssistantSubscription(sub)) { sendBillingEmail = false; break; }
           if (isAlacarteSubscription(sub)) { sendBillingEmail = false; break; }
-          if (isSocialSubscription(sub)) { sendBillingEmail = false; break; }
+          if (isSocialSubscription(sub)) {
+            // ConstructHUB Social: no platform bus event, but the customer gets the notice before the first charge
+            // (billing-emails.ts writes the social one). Until 2026-11-28 this event was dropped for social plans.
+            eventUserId = (await userIdForStripeObject(sub))
+              ?? (await pool.query("SELECT user_id FROM social_subscriptions WHERE stripe_subscription_id = $1 LIMIT 1", [sub.id])).rows[0]?.user_id ?? null;
+            break;
+          }
           if (isCrmSubscription(sub)) {
             // The CRM is a separate product with its own trial (CRM_TRIAL_DAYS): the platform bus event is not
             // emitted for it, but the customer still gets the trial-ending notice below (billing-emails.ts names

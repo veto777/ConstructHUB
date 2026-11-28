@@ -59,8 +59,13 @@ export function apiUnitsForPlan(plan: PlanKey, limits: PlanLimits | null = PLANS
 export type ApiPlanAllowance = { apiEnabled: boolean; unitsPerMonth: number; ratePerMinute: number };
 /** What the account's plan (plus add-ons, or the admin's top plan) allows the API. */
 export function apiAllowance(ent: Pick<Entitlements, "accessPlan" | "allowances">): ApiPlanAllowance {
-  if (!ent.accessPlan || !ent.allowances) return { apiEnabled: false, unitsPerMonth: 0, ratePerMinute: 0 };
-  const unitsPerMonth = apiUnitsForPlan(ent.accessPlan, ent.allowances);
+  if (!ent.allowances) return { apiEnabled: false, unitsPerMonth: 0, ratePerMinute: 0 };
+  // No platform plan: the allowances still carry what was bought another way (ConstructHUB Social's Agency
+  // plan grants API units through applySocialPlanGrants). Only a published number counts there.
+  const granted = (ent.allowances as ApiLimits).apiUnitsPerMonth;
+  const unitsPerMonth = ent.accessPlan
+    ? apiUnitsForPlan(ent.accessPlan, ent.allowances)
+    : (typeof granted === "number" && Number.isFinite(granted) ? granted : 0);
   const rate = (ent.allowances as ApiLimits).apiRatePerMinute;
   return {
     apiEnabled: unitsPerMonth !== 0,

@@ -634,6 +634,19 @@ describe("trial ending (customer.subscription.trial_will_end)", () => {
     expect(last().text).not.toMatch(/\bPro\b/);
   });
 
+  it("a ConstructHUB Social trial gets its own notice: the product's name and price, links to the social host", async () => {
+    const SOCIAL_STARTER_M = price("price_social_starter_m", { kind: "social_plan", key: "starter" } as any, "month", 1900);
+    const sub = subscription([item("si_social", SOCIAL_STARTER_M)], { id: "sub_social", status: "trialing", trial_end: PERIOD_END, metadata: { userId: String(USER), product: "social" } });
+    const [event] = await billingEmailEventsFromStripe(stripeEvent("customer.subscription.trial_will_end", sub), { userId: USER });
+    const result = await handleBillingEmailEvent(event, { baseUrl: BASE });
+    expect(result).toMatchObject({ kind: EMAIL_KINDS.trialEnding, sent: true });
+    expect(last().subject).toBe("Your ConstructHUB Social trial ends January 1, 2030");
+    expect(last().text).toContain("First charge: $19.00 on January 1, 2030");
+    expect(last().text).toContain("Plan: ConstructHUB Social Starter, billed monthly");
+    expect(last().text).toMatch(/https:\/\/social\.[^/\s]+\/settings/);
+    expect(last().text).not.toContain("Billing & Plans");
+  });
+
   it("a redelivery after the trial converted or the subscription ended sends nothing", async () => {
     const sub = subscription([item("si_plan", PRO_M)], { status: "active", trial_end: PERIOD_END });
     const result = await handleBillingEmailEvent({ type: "billing.trial_ending", userId: USER, subscription: sub }, { baseUrl: BASE });

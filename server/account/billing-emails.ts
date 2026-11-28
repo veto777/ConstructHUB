@@ -37,7 +37,7 @@ import type Stripe from "stripe";
 import { pool } from "../db";
 import { sendWithFallback } from "../email";
 import { EMAIL_LOG_DDL } from "./schema";
-import { PRIMARY_DOMAIN, siteBaseUrl } from "../site-context";
+import { PRIMARY_DOMAIN, SOCIAL_PREFIX, siteBaseUrl } from "../site-context";
 import {
   PLANS, ADDONS, ADDON_KEYS, planPriceCents, addonPriceCents, isCallAssistantAddon, LEGACY_AGENCY_INCLUDED_LOCATIONS, type AddonKey, type BillingInterval,
 } from "@shared/plans";
@@ -48,7 +48,7 @@ import { COURSE_BUNDLE } from "../catalog";
 import { recordFailure, recordIssue } from "../ops/issues";
 import { CRM_PLANS, CRM_ADDONS, crmPlanPriceCents, CRM_EXTRA_SEAT_MONTHLY_CENTS, CRM_EXTRA_SEAT_ANNUAL_CENTS } from "@shared/crm-plans";
 import {
-  welcomeEmail, socialWelcomeEmail, subscriptionStartedEmail, trialEndingEmail, receiptEmail, paymentFailedEmail, planChangedEmail,
+  welcomeEmail, socialWelcomeEmail, subscriptionStartedEmail, trialEndingEmail, socialTrialEndingEmail, receiptEmail, paymentFailedEmail, planChangedEmail,
   cancellationScheduledEmail, cancellationRevertedEmail, subscriptionEndedEmail, purchaseReceiptEmail,
   dateWords, intervalWord, money, safeUrl,
   type EmailMessage, type SubscriptionFacts, type InvoiceFacts, type ReceiptLine, type PurchaseFacts, type PurchaseKind, type PlanChangeFacts,
@@ -131,6 +131,12 @@ export type SendOutcome = {
   queued?: boolean;
   skipped?: string;
 };
+
+/** ConstructHUB Social's origin for emails sent without a request: SOCIAL_URL, else the social host of the primary domain. */
+export function socialAccountBaseUrl(): string {
+  const env = (process.env.SOCIAL_URL || "").trim().replace(/\/+$/, "");
+  return env || `https://${SOCIAL_PREFIX}.${PRIMARY_DOMAIN}`;
+}
 
 /** Public origin for links in emails sent without a request (webhooks, jobs). */
 export function accountBaseUrl(): string {
@@ -581,6 +587,12 @@ export function billingEmailFor(event: BillingEmailEvent, baseUrl = accountBaseU
       const kind = EMAIL_KINDS.trialEnding, dedupeKey = `trial_ending:${sub.id}:${sub.trial_end ?? "none"}`;
       // Stripe sends this only for trialing subscriptions; a stale redelivery after conversion or cancellation says nothing.
       if (sub.status !== "trialing" || !sub.trial_end) return { kind, dedupeKey, message: null, skipped: `subscription ${sub.id} is ${sub.status}, not trialing` };
+      // ConstructHUB Social is its own product on its own host: its plan, its price, and links to its Settings.
+      const socialRole = (sub.items?.data ?? []).map((item) => roleOfPrice(item.price)).find((r) => r?.kind === "social_plan");
+      if (socialRole?.kind === "social_plan") {
+        const plan = SOCIAL_PLANS[socialRole.key];
+        return { kind, dedupeKey, message: socialTrialEndingEmail({ planName: plan.name, monthlyCents: plan.monthlyCents, currency: sub.items?.data?.[0]?.price?.currency ?? "usd", trialEnd: new Date(sub.trial_end * 1000) }, socialAccountBaseUrl()) };
+      }
       return { kind, dedupeKey, message: trialEndingEmail(subscriptionFacts(sub), baseUrl) };
     }
     case "billing.subscription_changed": {

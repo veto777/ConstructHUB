@@ -76,9 +76,9 @@ A social plan is its own Stripe subscription on the account's one Stripe custome
   needs recent sign-in). `POST /api/social/billing/portal` opens Stripe's customer portal.
 - No new Stripe env var and nothing to create by hand in Stripe: Prices are made by lookup key on
   the first checkout.
-- No trial-ending email is sent by the app for a social subscription (the webhook branch is silent,
-  like à la carte). **Turn on Stripe's own "trial ending" reminder email** in the Stripe dashboard
-  (Settings → Billing → Subscriptions and emails) before launch, or add the email.
+- Three days before a trial ends the app emails the customer the date, the first charge and where to cancel
+  (`socialTrialEndingEmail`, sent from Stripe's `customer.subscription.trial_will_end`; since 2026-11-28).
+  Stripe's own reminder email is not needed.
 
 ## Connecting accounts from the social host
 
@@ -180,7 +180,6 @@ To see the prerendered pages: `npm run build`, then look in `dist/public/prerend
 - [ ] `APP_URL` is `https://constructhub.us`.
 - [ ] Networks are open to customers (`SOCIAL_NATIVE_PUBLIC` / `SOCIAL_NATIVE_PUBLIC_NETWORKS`), and
       `SOCIAL_NETWORKS` in `shared/social-site.ts` lists exactly the ones customers can connect.
-- [ ] Stripe trial-ending reminder email on.
 - [ ] Deploy, then one test purchase per plan with a real card; check the row in `social_subscriptions`.
 - [ ] Connect one account of each network from the social host (exercises the hand-off).
 - [ ] Owner read of the landing and pricing copy (the screenshots on the landing were taken on the
@@ -191,13 +190,10 @@ To see the prerendered pages: `npm run build`, then look in `dist/public/prerend
 
 - **Brand logo and timezone** at brand creation. The logo goes through the Media Library, which is not
   part of the product; the timezone is an Auto mode setting (Pro and up).
-- **Agency team page** (`/agency` on the social host) is the main site's agency page as it is. Its
-  wording talks about Google locations and it links to main-site pages.
-- **Emails** sent to a social-host sign-up (verify, welcome, receipts) are ConstructHUB's. The welcome
-  email describes the contractor tools.
+- **Emails**: verify, welcome and the trial-ending notice are the product's own. Receipts and plan-change
+  emails are not sent by the app for a social plan (Stripe's receipt is).
 - **Connected-accounts cap** counts accounts connected through ConstructHUB's own apps. Accounts on an
   Outstand connection are not counted.
-- **Trial-ending notice**: Stripe's, not the app's (see Billing).
 - **Screenshots**: the landing page shows real screens of the social host taken on a fictional sample
   brand (`client/public/feature-shots/socialSuite-*`).
 - **Signed-in pages**: `e2e/social-product.spec.ts` walks them against the dev server on the social host

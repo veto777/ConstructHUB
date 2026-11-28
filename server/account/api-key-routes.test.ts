@@ -115,6 +115,9 @@ describe("plan allowance", () => {
     expect(cheapestApiPlan()).toBe("pro");
     expect(apiAllowance({ accessPlan: null, allowances: null })).toEqual({ apiEnabled: false, unitsPerMonth: 0, ratePerMinute: 0 });
     expect(apiAllowance({ accessPlan: "pro", allowances: PLANS.pro.limits })).toEqual({ apiEnabled: true, unitsPerMonth: 50_000, ratePerMinute: 60 });
+    // No platform plan, but units were granted another way (ConstructHUB Social's Agency plan): the API is on.
+    expect(apiAllowance({ accessPlan: null, allowances: { ...PLANS.pro.limits, apiUnitsPerMonth: 250_000 } as any })).toEqual({ apiEnabled: true, unitsPerMonth: 250_000, ratePerMinute: 60 });
+    expect(apiAllowance({ accessPlan: null, allowances: { ...PLANS.pro.limits, apiUnitsPerMonth: 0 } as any }).apiEnabled).toBe(false);
     expect(apiAllowance({ accessPlan: "agency", allowances: { ...PLANS.agency.limits, apiUnitsPerMonth: -1, apiRatePerMinute: 120 } as any })).toEqual({ apiEnabled: true, unitsPerMonth: -1, ratePerMinute: 120 });
   });
   it("parses names, scopes, limits and windows strictly", () => {
