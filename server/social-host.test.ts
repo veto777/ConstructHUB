@@ -4,6 +4,8 @@
  * server, no database.
  */
 import { afterEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   PRIMARY_DOMAIN, SOCIAL_HOST, SOCIAL_HOSTS, SOCIAL_PREFIX, OAUTH_HOSTS,
   appReturnBaseUrl, isKnownHost, isPortalHost, isClientHost, isSocialHost, oauthBaseUrl, socialBaseUrl,
@@ -120,5 +122,17 @@ describe("the social site's SEO plumbing", () => {
     const copy = JSON.stringify([SOCIAL_ROUTE_META, SOCIAL_FAQ]);
     for (const name of ["Blotato", "Hootsuite", "Buffer", "Later", "Sprout"]) expect(copy).not.toContain(name);
     expect(SOCIAL_NETWORKS).toEqual(expect.arrayContaining(["Facebook", "Instagram", "Threads", "TikTok", "X", "LinkedIn", "YouTube", "Pinterest", "Bluesky", "Mastodon", "Tumblr", "Reddit"]));
+  });
+  it("promises the free trial to new accounts only (one trial per account, server/social/billing.ts)", () => {
+    const trialFaq = SOCIAL_FAQ.find((f) => f.q.includes("free trial"))!;
+    expect(trialFaq.a).toMatch(/new accounts/);
+    expect(trialFaq.a).toMatch(/one trial/);
+    for (const path of ["/", "/pricing"] as const) expect(SOCIAL_ROUTE_META[path].description, path).toMatch(/New accounts get \d+ days free/);
+    // The pages' own sentences: none says a plan is free for N days without saying for whom.
+    for (const file of ["client/src/social-site/landing.tsx", "client/src/social-site/pricing.tsx", "shared/social-site.ts"]) {
+      const src = readFileSync(resolve(process.cwd(), file), "utf8");
+      expect(src, file).not.toMatch(/free for \$\{SOCIAL_TRIAL_DAYS\}/i);
+      expect(src, file).toMatch(/new accounts? gets?/i);
+    }
   });
 });
