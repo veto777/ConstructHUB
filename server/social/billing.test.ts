@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // Selling ConstructHUB Social (server/social/billing.ts): Stripe prices by lookup key, telling its subscription
 // apart from every other product's, the order a checkout accepts, and what the webhook writes for each
 // subscription state. Pure — the database and Stripe are doubles (the CRM's and the à la carte tests' way).
-const db = vi.hoisted(() => ({ calls: [] as { text: string; values: any[] }[], row: undefined as any, bySub: undefined as any, byCustomer: undefined as any }));
+const db = vi.hoisted(() => ({ calls: [] as { text: string; values: any[] }[], row: undefined as any, bySub: undefined as any, byCustomer: undefined as any, stale: [] as any[], staleError: null as Error | null }));
 vi.mock("../db", () => ({
   pool: {
     query: vi.fn(async (text: string, values: any[] = []) => {
@@ -10,6 +10,7 @@ vi.mock("../db", () => ({
       if (/SELECT \* FROM social_subscriptions WHERE user_id/.test(text)) return { rows: db.row ? [db.row] : [] };
       if (/SELECT user_id FROM social_subscriptions WHERE stripe_subscription_id/.test(text)) return { rows: db.bySub ? [db.bySub] : [] };
       if (/SELECT user_id FROM subscriptions WHERE stripe_customer_id/.test(text)) return { rows: db.byCustomer ? [db.byCustomer] : [] };
+      if (/SELECT user_id, stripe_subscription_id FROM social_subscriptions/.test(text)) { if (db.staleError) throw db.staleError; return { rows: db.stale }; }
       if (/^UPDATE social_subscriptions SET status = 'canceled'/.test(text)) return { rows: db.bySub ? [db.bySub] : [] };
       return { rows: [] };
     }),
@@ -22,7 +23,7 @@ vi.mock("../platform-access-cache", () => ({ forgetPlatformAccess: vi.fn() }));
 import { socialPlanPriceSpec, roleOfPrice, describeSubscription, planPriceSpec } from "../billing/prices";
 import {
   isSocialSubscription, isSocialCheckoutSession, parseSocialOrder, describeSocialSubscription, applySocialSubscription,
-  endSocialSubscription, socialSubscriptionSummary, socialPriceBook, socialPlanInForce, SOCIAL_PRODUCT, SOCIAL_CHECKOUT_TYPE,
+  endSocialSubscription, reconcilePaidThrough, PAID_THROUGH_GRACE_DAYS, socialSubscriptionSummary, socialPriceBook, socialPlanInForce, SOCIAL_PRODUCT, SOCIAL_CHECKOUT_TYPE,
 } from "./billing";
 import { isCrmSubscription } from "../crm/billing";
 import { isAlacarteSubscription } from "../billing/alacarte";
@@ -38,7 +39,7 @@ const sub = (over: Record<string, unknown> = {}) => ({
 }) as any;
 const upsert = () => db.calls.find((c) => /INSERT INTO social_subscriptions/.test(c.text));
 
-beforeEach(() => { db.calls = []; db.row = undefined; db.bySub = undefined; db.byCustomer = undefined; });
+beforeEach(() => { db.calls = []; db.row = undefined; db.bySub = undefined; db.byCustomer = undefined; db.stale = []; db.staleError = null; });
 
 describe("ConstructHUB Social Stripe prices", () => {
   it("one lookup key per plan and cents — created by lookup key, never by hand", () => {
@@ -212,5 +213,57 @@ describe("socialPlanFit (a downgrade must fit what the account uses)", () => {
     const { socialPlanFit } = await import("./billing");
     expect(socialPlanFit("starter", access(40, 300, "platform"))).toBeNull();
     expect(socialPlanFit("starter", access(40, 300, "admin"))).toBeNull();
+  });
+});
+
+describe("the paid-through safety net (a missed webhook must not leave a plan on for good)", () => {
+  const staleQuery = () => db.calls.find((c) => /SELECT user_id, stripe_subscription_id FROM social_subscriptions/.test(c.text));
+  const ended = () => db.calls.find((c) => /^UPDATE social_subscriptions SET status = 'canceled'/.test(c.text));
+
+  it("does nothing, and asks nothing, when Stripe is not configured", async () => {
+    const retrieve = vi.fn();
+    expect(await reconcilePaidThrough({ configured: () => false, retrieve })).toEqual({ checked: 0, updated: 0, ended: 0, failed: 0 });
+    expect(db.calls).toEqual([]);
+    expect(retrieve).not.toHaveBeenCalled();
+  });
+
+  it("looks only at active or trialing rows with a Stripe subscription whose paid-through date is days past", async () => {
+    await reconcilePaidThrough({ configured: () => true, retrieve: vi.fn() });
+    const q = staleQuery()!;
+    expect(q.text).toMatch(/status IN \('active','trialing'\)/);
+    expect(q.text).toMatch(/stripe_subscription_id IS NOT NULL/);   // a plan added by hand is never touched
+    expect(q.text).toMatch(/current_period_end IS NOT NULL AND current_period_end < now\(\) - make_interval\(days => \$1\)/);
+    expect(q.values[0]).toBe(PAID_THROUGH_GRACE_DAYS);
+    expect(PAID_THROUGH_GRACE_DAYS).toBe(3);
+  });
+
+  it("a subscription Stripe says is cancelled loses its plan; one that is past due is recorded as such; one still active gets its new date", async () => {
+    db.stale = [{ user_id: 42, stripe_subscription_id: "sub_gone" }, { user_id: 43, stripe_subscription_id: "sub_late" }, { user_id: 44, stripe_subscription_id: "sub_ok" }];
+    db.bySub = { user_id: 42 };
+    const at = { sub_gone: sub({ id: "sub_gone", status: "canceled" }), sub_late: sub({ id: "sub_late", status: "past_due", metadata: { product: SOCIAL_PRODUCT } }), sub_ok: sub({ id: "sub_ok", status: "active", metadata: {}, current_period_end: 1900000000 }) } as Record<string, any>;
+    const retrieve = vi.fn(async (id: string) => at[id]);
+    expect(await reconcilePaidThrough({ configured: () => true, retrieve })).toEqual({ checked: 3, updated: 2, ended: 1, failed: 0 });
+    expect(ended()!.values).toEqual(["sub_gone"]);
+    const writes = db.calls.filter((c) => /INSERT INTO social_subscriptions/.test(c.text)).map((c) => c.values);
+    expect(writes.map((v) => [v[0], v[2], v[4], v[5]])).toEqual([[43, "sub_late", "pro", "past_due"], [44, "sub_ok", "pro", "active"]]);
+  });
+
+  it("never throws and never takes access away on a guess: a failed Stripe read leaves the row alone and the pass goes on", async () => {
+    db.stale = [{ user_id: 42, stripe_subscription_id: "sub_missing" }, { user_id: 43, stripe_subscription_id: "sub_other" }, { user_id: 44, stripe_subscription_id: "sub_gone" }];
+    db.bySub = { user_id: 44 };
+    const retrieve = vi.fn(async (id: string) => {
+      if (id === "sub_missing") throw Object.assign(new Error("No such subscription"), { code: "resource_missing" });
+      if (id === "sub_other") return sub({ id: "sub_someone_elses", status: "canceled" });
+      return sub({ id, status: "canceled" });
+    });
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await reconcilePaidThrough({ configured: () => true, retrieve })).toEqual({ checked: 3, updated: 0, ended: 1, failed: 2 });
+      expect(db.calls.filter((c) => /^(UPDATE|INSERT)/.test(c.text.trim())).map((c) => c.values)).toEqual([["sub_gone"]]);
+      // The database itself failing is swallowed too: the worker loop never sees an error.
+      db.staleError = new Error("connection terminated");
+      await expect(reconcilePaidThrough({ configured: () => true, retrieve })).resolves.toEqual({ checked: 0, updated: 0, ended: 0, failed: 0 });
+      await expect(reconcilePaidThrough({ configured: () => { throw new Error("boom"); }, retrieve })).resolves.toEqual({ checked: 0, updated: 0, ended: 0, failed: 0 });
+    } finally { quiet.mockRestore(); }
   });
 });

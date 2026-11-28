@@ -28,7 +28,8 @@ import { networkName } from "@/components/social-week";
 import { socialLimits, publicMediaUrl, type Destination } from "@shared/social";
 import { xSplitText, xWeightedLength } from "@shared/social-x";
 import { PLANS, planForModule } from "@shared/plans";
-import { businessWord } from "@/lib/site";
+import { SOCIAL_PLANS, socialPlanForFeature } from "@shared/social-plans";
+import { businessWord, isSocialSite } from "@/lib/site";
 import { PenLine, Undo2 } from "lucide-react";
 
 const selectClass = "h-10 w-full rounded-full border border-input bg-background px-4 text-sm";
@@ -47,10 +48,13 @@ export function overNetworkLimit(platform: string, text: string): boolean {
 
 /** The composer's plan hint, for a plan without writing help. */
 export function WritingPlanHint() {
+  // The social host sells its own plans (shared/social-plans.ts) and its plan picker is /plans; the main site is unchanged.
+  const social = isSocialSite();
+  const planName = social ? SOCIAL_PLANS[socialPlanForFeature("writing")].name : PLANS[planForModule("autoPosts")].name;
   return (
     <p className="text-sm text-muted-foreground" data-testid="text-writing-needs-plan">
-      Write it for me, Rewrite, Shorter and the other writing buttons come with the {PLANS[planForModule("autoPosts")].name} plan and above.{" "}
-      <Link className="g-link" href="/pricing" data-testid="link-writing-plan">See plans</Link>
+      Write it for me, Rewrite, Shorter and the other writing buttons come with the {planName} plan and above.{" "}
+      <Link className="g-link" href={social ? "/plans" : "/pricing"} data-testid="link-writing-plan">See plans</Link>
     </p>
   );
 }

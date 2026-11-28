@@ -21,7 +21,7 @@ import { socialSeats } from "./team";
 import type Stripe from "stripe";
 import type { Express, Request, Response } from "express";
 import { pool } from "../db";
-import { stripe } from "../billing/client";
+import { stripe, stripeConfigured } from "../billing/client";
 import { BillingRequestError } from "../billing/order";
 import { LIVE_STATUSES, subscriptionPeriodEnd, withBillingLock } from "../billing/sync";
 import { resolvePriceId, roleOfPrice, socialPlanPriceSpec } from "../billing/prices";
@@ -37,6 +37,7 @@ import {
 import { socialBillingSchemaReady, socialSubscriptionRow, type SocialSubscriptionRow } from "./subscription-store";
 import { connectedAccountCount } from "./account-cap";
 import { socialFeatureRefusal, socialOnlyPlan } from "./plan-features";
+import { workerInterval } from "../workers";
 
 export const SOCIAL_PRODUCT = "social";
 export const SOCIAL_CHECKOUT_TYPE = "social";
@@ -250,6 +251,7 @@ export function socialPlanFit(plan: SocialPlanKey, access: { via: string | null;
 
 export function registerSocialBillingRoutes(app: Express, deps: SocialBillingDeps) {
   void socialBillingSchemaReady().catch(() => {});
+  startSocialPaidThroughWorker();
 
   app.get("/api/social/billing/plans", (_req, res) => res.json(socialPriceBook()));
 
@@ -389,3 +391,68 @@ export function registerSocialBillingRoutes(app: Express, deps: SocialBillingDep
 /** Statuses that count as "has the product", for callers outside the entitlements. */
 export const socialPlanInForce = (row: Pick<SocialSubscriptionRow, "plan" | "status"> | undefined): SocialPlanKey | null =>
   row && isSocialPlanKey(row.plan) && ACCESS_STATUSES.includes(row.status) ? row.plan : null;
+
+/* ── The paid-through safety net ──────────────────────────────────────────────────────────────────────────────
+ * A social plan is in force while its row says active or trialing, and the row changes only when a Stripe
+ * webhook arrives. If the event that ends or pauses a subscription is never delivered, the row would grant the
+ * plan for good. So, a few times a day and away from any request: a row that is active or trialing but whose
+ * paid-through date passed more than PAID_THROUGH_GRACE_DAYS ago is read from Stripe and written the way the
+ * webhook would have written it. A healthy subscription never qualifies — Stripe renews it and the webhook moves
+ * the date on within minutes. A plan added by hand has no Stripe subscription and is never looked at.
+ */
+export const PAID_THROUGH_GRACE_DAYS = 3;
+const PAID_THROUGH_BATCH = 50;
+const PAID_THROUGH_EVERY_MS = 6 * 60 * 60_000;
+const PAID_THROUGH_FIRST_DELAY_MS = 3 * 60_000;
+/** Stripe statuses with nothing left to run: the webhook's `customer.subscription.deleted` case. */
+const GONE_STATUSES: ReadonlySet<string> = new Set(["canceled", "incomplete_expired"]);
+
+export type PaidThroughDeps = {
+  configured: () => boolean;
+  retrieve: (subscriptionId: string) => Promise<Stripe.Subscription>;
+};
+const paidThroughDefaults: PaidThroughDeps = {
+  configured: stripeConfigured,
+  retrieve: (id) => stripe.subscriptions.retrieve(id),
+};
+
+/**
+ * One pass. Never throws: a row Stripe cannot be asked about (network, an id this key cannot see) is left exactly
+ * as it is and counted in `failed` — access is never taken away on a guess.
+ */
+export async function reconcilePaidThrough(deps: PaidThroughDeps = paidThroughDefaults): Promise<{ checked: number; updated: number; ended: number; failed: number }> {
+  const out = { checked: 0, updated: 0, ended: 0, failed: 0 };
+  try {
+    if (!deps.configured()) return out;
+    await socialBillingSchemaReady();
+    const { rows } = await pool.query(
+      `SELECT user_id, stripe_subscription_id FROM social_subscriptions
+        WHERE status IN ('active','trialing') AND stripe_subscription_id IS NOT NULL AND stripe_subscription_id <> ''
+          AND current_period_end IS NOT NULL AND current_period_end < now() - make_interval(days => $1)
+        ORDER BY updated_at LIMIT $2`, [PAID_THROUGH_GRACE_DAYS, PAID_THROUGH_BATCH]);
+    for (const row of rows as { user_id: number; stripe_subscription_id: string }[]) {
+      out.checked++;
+      try {
+        const sub = await deps.retrieve(row.stripe_subscription_id);
+        if (!sub || sub.id !== row.stripe_subscription_id || typeof sub.status !== "string") throw new Error("Stripe returned no subscription");
+        if (GONE_STATUSES.has(sub.status)) { await endSocialSubscription(sub); out.ended++; }
+        else { await applySocialSubscription(sub, row.user_id); out.updated++; }
+        console.log(`[social-billing] paid-through check: subscription ${sub.id} (user ${row.user_id}) is ${sub.status} at Stripe; row brought up to date.`);
+      } catch (e: any) {
+        out.failed++;
+        console.error(`[social-billing] paid-through check could not read subscription ${row.stripe_subscription_id} (user ${row.user_id}); row left as it is:`, e?.message || e);
+      }
+    }
+  } catch (e: any) {
+    console.error("[social-billing] paid-through check failed:", e?.message || e);
+  }
+  return out;
+}
+
+let paidThroughStarted = false;
+/** A few minutes after boot and every six hours. Off in tests and without Stripe. */
+export function startSocialPaidThroughWorker(): void {
+  if (paidThroughStarted || process.env.NODE_ENV === "test" || process.env.VITEST || !stripeConfigured()) return;
+  paidThroughStarted = true;
+  workerInterval("Social paid-through check", () => reconcilePaidThrough(), PAID_THROUGH_EVERY_MS, { firstAfterMs: PAID_THROUGH_FIRST_DELAY_MS });
+}

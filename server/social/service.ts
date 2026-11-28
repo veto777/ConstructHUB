@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { pool } from "../db";
 import { notifyUser, logActivity } from "../account-events";
+import { socialNotificationSite } from "./plan-features";
 import {
   autoSchema,
   postSchema,
@@ -904,6 +905,8 @@ async function notifyPostEvents(c:PoolClient,userId:number,businessId:number|nul
       "SELECT id,state FROM social_posts WHERE user_id=$1 AND business_id IS NOT DISTINCT FROM $2 AND state IN ('published','failed','uncertain') AND notified_at IS NULL LIMIT 30",
       [userId,businessId],
     );
+    // An account that has the product through a ConstructHUB Social plan alone gets the email in that product's name.
+    const site = events.length ? await socialNotificationSite(userId) : undefined;
     for (const e of events) {
       await notifyUser(
         userId,
@@ -921,6 +924,7 @@ async function notifyPostEvents(c:PoolClient,userId:number,businessId:number|nul
               : undefined,
           link: businessId ? `/social-media/posts?business=${businessId}` : "/social-media/posts",
         },
+        { site },
       );
       await c.query("UPDATE social_posts SET notified_at=now() WHERE id=$1", [
         e.id,

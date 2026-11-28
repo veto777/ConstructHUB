@@ -12,7 +12,7 @@
  */
 import { randomUUID, createHash, webcrypto } from "node:crypto";
 import { SocialError } from "./client";
-import { blueskyPds, blueskyPlan, blueskyFacets, blueskyImage, blueskyHandle, type Signed, type Plan, netDeps } from "./native-nets";
+import { blueskyPds, blueskyPublicUrl, blueskyPlan, blueskyFacets, blueskyImage, blueskyHandle, type Signed, type Plan, netDeps } from "./native-nets";
 
 const { subtle } = webcrypto;
 const te = new TextEncoder();
@@ -87,6 +87,9 @@ async function clientAssertion(audience: string): Promise<string> {
 
 // ── HTTP with the DPoP nonce retry ───────────────────────────────────────────────────────────────────────────────
 async function http(url: string, init: RequestInit): Promise<Response> {
+  // The PDS, its sign-in server and that server's endpoints all come from the customer's DID document and the
+  // metadata it points at: none is fetched unless it is https on a public address (native-nets blueskyPublicUrl).
+  await blueskyPublicUrl(url);
   try { return await netDeps.http(url, { ...init, redirect: "error", signal: AbortSignal.timeout(60_000) }); }
   catch { throw new SocialError("Bluesky didn't answer; try again", 502); }
 }

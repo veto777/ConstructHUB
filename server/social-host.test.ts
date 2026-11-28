@@ -4,12 +4,15 @@
  * server, no database.
  */
 import { afterEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   PRIMARY_DOMAIN, SOCIAL_HOST, SOCIAL_HOSTS, SOCIAL_PREFIX, OAUTH_HOSTS,
   appReturnBaseUrl, isKnownHost, isPortalHost, isClientHost, isSocialHost, oauthBaseUrl, socialBaseUrl,
 } from "./site-context";
 import { buildSocialSitemap, socialRobotsTxt, SOCIAL_BASE, PUBLIC_ROUTES } from "./static";
 import { withSocialSeoHead, socialJsonLd } from "./seo-html";
+import { classifyRequest } from "./bot-firewall";
 import { SOCIAL_SITE_ORIGIN, SOCIAL_PUBLIC_ROUTES, SOCIAL_ROUTE_META, SOCIAL_NETWORKS, SOCIAL_FAQ, isSocialSitePath } from "@shared/social-site";
 import { SOCIAL_PLANS } from "@shared/social-plans";
 
@@ -80,10 +83,33 @@ describe("the social site's SEO plumbing", () => {
     const sitemap = buildSocialSitemap("2026-11-14");
     for (const r of SOCIAL_PUBLIC_ROUTES) expect(sitemap).toContain(`<loc>${SOCIAL_BASE}${r}</loc><lastmod>2026-11-14</lastmod>`);
     expect(sitemap).not.toContain(`https://${PRIMARY_DOMAIN}/`);
-    const robots = socialRobotsTxt();
-    expect(robots).toContain("User-agent: *\nAllow: /\n");
-    expect(robots).toContain("Disallow: /api/");
-    expect(robots).toContain(`Sitemap: ${SOCIAL_BASE}/sitemap.xml`);
+  });
+
+  it("robots.txt says what the bot firewall does: every crawler while BOT_PAGES_OPEN=1, otherwise Google only", () => {
+    const open = socialRobotsTxt(true);
+    expect(open).toContain("User-agent: *\nAllow: /\nDisallow: /api/\n");
+    expect(open).not.toContain("Disallow: /\n");
+    const closed = socialRobotsTxt(false);
+    expect(closed).toMatch(/User-agent: Googlebot\n(User-agent: [\w-]+\n)*Allow: \/\nDisallow: \/api\/\n/);
+    expect(closed).toMatch(/User-agent: AdsBot-Google\nUser-agent: AdsBot-Google-Mobile\nAllow: \/\nDisallow: \/api\/\n/);
+    expect(closed).toContain("\nUser-agent: *\nDisallow: /\n");
+    expect(closed).not.toContain("User-agent: *\nAllow");
+    for (const robots of [open, closed]) {
+      for (const p of ["/api/", "/social-media", "/settings", "/welcome", "/plans", "/brands", "/agency"]) expect(robots).toContain(`Disallow: ${p}\n`);
+      expect(robots).toContain(`Sitemap: ${SOCIAL_BASE}/sitemap.xml`);
+    }
+    // The default follows the environment, and agrees with the firewall's verdict for a crawler that is not Google's.
+    const savedFlag = process.env.BOT_PAGES_OPEN;
+    try {
+      const bing = "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)";
+      process.env.BOT_PAGES_OPEN = "1";
+      expect(socialRobotsTxt()).toBe(open);
+      expect(classifyRequest("/pricing", bing, { pagesOpen: true })).not.toBe("bot");
+      delete process.env.BOT_PAGES_OPEN;
+      expect(socialRobotsTxt()).toBe(closed);
+      expect(classifyRequest("/pricing", bing, { pagesOpen: false })).toBe("bot");
+      expect(classifyRequest("/pricing", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", { pagesOpen: false })).toBe("google");
+    } finally { if (savedFlag === undefined) delete process.env.BOT_PAGES_OPEN; else process.env.BOT_PAGES_OPEN = savedFlag; }
   });
 
   it("every public page has a title and description, and names the social host as its canonical", () => {
@@ -120,5 +146,17 @@ describe("the social site's SEO plumbing", () => {
     const copy = JSON.stringify([SOCIAL_ROUTE_META, SOCIAL_FAQ]);
     for (const name of ["Blotato", "Hootsuite", "Buffer", "Later", "Sprout"]) expect(copy).not.toContain(name);
     expect(SOCIAL_NETWORKS).toEqual(expect.arrayContaining(["Facebook", "Instagram", "Threads", "TikTok", "X", "LinkedIn", "YouTube", "Pinterest", "Bluesky", "Mastodon", "Tumblr", "Reddit"]));
+  });
+  it("promises the free trial to new accounts only (one trial per account, server/social/billing.ts)", () => {
+    const trialFaq = SOCIAL_FAQ.find((f) => f.q.includes("free trial"))!;
+    expect(trialFaq.a).toMatch(/new accounts/);
+    expect(trialFaq.a).toMatch(/one trial/);
+    for (const path of ["/", "/pricing"] as const) expect(SOCIAL_ROUTE_META[path].description, path).toMatch(/New accounts get \d+ days free/);
+    // The pages' own sentences: none says a plan is free for N days without saying for whom.
+    for (const file of ["client/src/social-site/landing.tsx", "client/src/social-site/pricing.tsx", "shared/social-site.ts"]) {
+      const src = readFileSync(resolve(process.cwd(), file), "utf8");
+      expect(src, file).not.toMatch(/free for \$\{SOCIAL_TRIAL_DAYS\}/i);
+      expect(src, file).toMatch(/new accounts? gets?/i);
+    }
   });
 });

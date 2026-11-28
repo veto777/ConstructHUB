@@ -1,6 +1,8 @@
 import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
 import { pool } from "./db";
-import { ensureAccountEventsSchema, notifyUser, logActivity, channelsFor, registerAccountEventRoutes, KIND_DEFAULTS } from "./account-events";
+import { ensureAccountEventsSchema, notifyUser, notificationEmail, logActivity, channelsFor, registerAccountEventRoutes, KIND_DEFAULTS } from "./account-events";
+import { SOCIAL_PRODUCT_NAME } from "@shared/social-plans";
+import { socialNotificationSite, planFeatureDeps } from "./social/plan-features";
 let userId: number;
 beforeAll(async () => {
   const target = new URL(process.env.DATABASE_URL!);
@@ -50,6 +52,44 @@ describe("account events", () => {
     const invalid = response();
     await handlers.get('put /api/notification-prefs')({ ...req, body: { prefs: [{ kind: 'unknown', inApp: true, email: false }] } }, invalid);
     expect(invalid.status).toHaveBeenCalledWith(400);
+  });
+  it("a failed-post email for a ConstructHUB Social account carries the product's name and links to the social host", () => {
+    const saved = { app: process.env.APP_URL, social: process.env.SOCIAL_URL };
+    process.env.APP_URL = "https://main.example.test"; process.env.SOCIAL_URL = "https://social.example.test/";
+    try {
+      const msg = { title: "Social post needs attention", body: "It was rejected", link: "/social-media/posts?business=7" };
+      const social = notificationEmail(msg, "social");
+      expect(social.subject).toBe(`${SOCIAL_PRODUCT_NAME}: Social post needs attention`);
+      expect(social.text).toContain("Open your posts: https://social.example.test/social-media/posts?business=7");
+      expect(social.text).toContain("Turn these emails on or off: https://social.example.test/settings");
+      expect(social.html).toContain('href="https://social.example.test/social-media/posts?business=7"');
+      expect(social.html).toContain('href="https://social.example.test/settings"');
+      expect(social.text + social.html).not.toContain("main.example.test");
+      expect(social.html).not.toContain("Review in ConstructHUB");
+      // Everyone else: the email is what it was.
+      const main = notificationEmail(msg);
+      expect(main.subject).toBe("ConstructHUB: Social post needs attention");
+      expect(main.text).toBe("Social post needs attention\n\nIt was rejected\n\nManage notifications: https://main.example.test/settings?tab=notifications");
+      expect(main.html).toBe('<div style="font-family:system-ui,sans-serif;max-width:560px"><h2 style="font-size:18px">Social post needs attention</h2><p>It was rejected</p><p style="color:#6b7280;font-size:12px">Manage notifications: <a href="https://main.example.test/settings?tab=notifications">https://main.example.test/settings</a></p></div>');
+      const withAction = notificationEmail({ title: "T", actionUrl: "/x", actionLabel: "Go" });
+      expect(withAction.text).toContain("Go: https://main.example.test/x");
+      expect(withAction.html).toContain('<a href="https://main.example.test/x"');
+    } finally {
+      for (const [k, v] of [["APP_URL", saved.app], ["SOCIAL_URL", saved.social]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    }
+  });
+  it("only an account whose publishing comes from a social plan alone gets the social email", async () => {
+    const real = planFeatureDeps.entitlements;
+    const as = (ent: any) => { planFeatureDeps.entitlements = async () => ent; return socialNotificationSite(1); };
+    try {
+      expect(await as({ isPlatformAdmin: false, plan: null, alacarte: { active: [] }, social: { plan: "starter" } })).toBe("social");
+      expect(await as({ isPlatformAdmin: false, plan: "pro", alacarte: { active: [] }, social: { plan: "starter" } })).toBeUndefined();
+      expect(await as({ isPlatformAdmin: false, plan: null, alacarte: { active: [{ key: "social" }] }, social: { plan: "starter" } })).toBeUndefined();
+      expect(await as({ isPlatformAdmin: true, plan: null, alacarte: { active: [] }, social: { plan: "agency" } })).toBeUndefined();
+      expect(await as({ isPlatformAdmin: false, plan: null, alacarte: { active: [] }, social: { plan: null } })).toBeUndefined();
+      planFeatureDeps.entitlements = async () => { throw new Error("db down"); };
+      expect(await socialNotificationSite(1)).toBeUndefined();
+    } finally { planFeatureDeps.entitlements = real; }
   });
 
 });

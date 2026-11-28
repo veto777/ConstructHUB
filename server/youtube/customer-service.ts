@@ -128,11 +128,12 @@ const nextCheck = (checksDone: number): number | null => CHECK_LADDER_S[checksDo
 
 async function defaultNotify(v: VideoRow, outcome: "published" | "failed", message?: string): Promise<void> {
   const { notifyUser } = await import("../account-events");
+  const { socialNotificationSite } = await import("../social/plan-features");
   await notifyUser(v.user_id, outcome === "published" ? "social.post_published" : "social.post_failed", {
     title: outcome === "published" ? "Your video is on YouTube" : "A YouTube upload needs attention",
     body: outcome === "published" ? v.title ?? undefined : message,
     link: "/social-media#youtube",
-  });
+  }, { site: await socialNotificationSite(v.user_id) });
 }
 
 const libDeps = (v: VideoRow, d: WorkerDeps): Deps => ({ store: customerYoutubeStore(v.user_id), http: d.http, retryDelayMs: d.retryDelayMs });

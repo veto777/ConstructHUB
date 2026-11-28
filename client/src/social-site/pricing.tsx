@@ -12,7 +12,7 @@ export default function SocialPricingPage({ user, hasAccess, onSignOut }: { user
         <h1 className="font-display text-[40px] font-semibold leading-[1.08] sm:text-[52px]" data-testid="text-social-pricing-title">{SOCIAL_PRODUCT_NAME} pricing</h1>
         <p className="mt-4 max-w-2xl text-[18px] leading-relaxed text-mkt-ink-soft">
           Three plans, billed monthly. Every plan posts to every supported network and has no limit on scheduled posts.
-          {SOCIAL_TRIAL_DAYS > 0 ? ` Each one is free for ${SOCIAL_TRIAL_DAYS} days, and you can cancel before the trial ends without paying.` : " You can cancel any time."}
+          {SOCIAL_TRIAL_DAYS > 0 ? ` A new account gets the first ${SOCIAL_TRIAL_DAYS} days free on any plan, and you can cancel before the trial ends without paying.` : " You can cancel any time."}
         </p>
       </Section>
       <Section className="pb-12">

@@ -12,7 +12,8 @@ import { BTN_OUTLINE, BTN_PRIMARY, CARD, Section, SocialPage, TEXT_LINK } from "
 import { ComparisonTable, Faq, PlanCards, planButtonClass } from "./plan-cards";
 
 const signupHref = (plan?: string) => `/auth?mode=signup${plan ? `&plan=${plan}` : ""}`;
-const trialWords = SOCIAL_TRIAL_DAYS > 0 ? `Free for ${SOCIAL_TRIAL_DAYS} days` : "Cancel any time";
+// The trial is once per account (server/social/billing.ts), so the copy says who gets it.
+const trialWords = SOCIAL_TRIAL_DAYS > 0 ? `New accounts get the first ${SOCIAL_TRIAL_DAYS} days free` : "Cancel any time";
 
 const FEATURES: { icon: any; title: string; body: string }[] = [
   { icon: Send, title: "Write once, post everywhere", body: `Write a post, pick the accounts, and it goes out to each one. You can change the wording for a single network before it is sent. Works with ${socialNetworkList()}.` },
@@ -124,7 +125,7 @@ export default function SocialLandingPage() {
 
       <Section className="py-16" id="plans">
         <h2 className="font-display text-[32px] font-semibold leading-tight sm:text-[40px]">Plans</h2>
-        <p className="mt-3 max-w-2xl text-[16px] text-mkt-ink-soft">Every plan posts to every supported network and has no limit on scheduled posts. {SOCIAL_TRIAL_DAYS > 0 ? `Each one is free for ${SOCIAL_TRIAL_DAYS} days.` : ""}</p>
+        <p className="mt-3 max-w-2xl text-[16px] text-mkt-ink-soft">Every plan posts to every supported network and has no limit on scheduled posts. {SOCIAL_TRIAL_DAYS > 0 ? `A new account gets the first ${SOCIAL_TRIAL_DAYS} days free on any of them.` : ""}</p>
         <div className="mt-8">
           <PlanCards action={(plan) => <Link href={signupHref(plan)} className={planButtonClass(plan)} data-testid={`link-social-plan-${plan}`}>Start free trial</Link>} />
         </div>
