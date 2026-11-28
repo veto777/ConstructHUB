@@ -286,6 +286,12 @@ export async function setupAuth(app: Express) {
     if (req.query.app === "1" && !challenge) return res.status(400).json({ message: "S256 PKCE challenge required" });
     const callbackURL = `${oauthBaseUrl(req)}/api/auth/google/callback`;
     if (req.query.gbp === "1") return res.redirect("/api/gbp/connect");
+    // The social host's callback has to be registered on the Google client first (docs/social-product/README.md,
+    // "Console changes"); until SOCIAL_GOOGLE_SIGNIN=on says it is, the sign-in page explains instead of Google
+    // answering redirect_uri_mismatch.
+    if (isSocialHost(req) && process.env.SOCIAL_GOOGLE_SIGNIN !== "on" && process.env.NODE_ENV === "production") {
+      return res.redirect("/auth?error=google-unavailable");
+    }
     if (!googleConfigured) {
       // A step-up returns to its page with the usual failure flag; a sign-in
       // lands on /auth, which explains that Google sign-in is unavailable.
