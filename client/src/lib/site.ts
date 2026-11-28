@@ -123,7 +123,7 @@ function withSiteParam(path: string, site: "main" | "social"): string {
 }
 
 export function isSocialSite(): boolean {
-  if (typeof window === "undefined") return false;
+  if (typeof window === "undefined" || !window.location) return false; // a server render with a bare window stub has no address
   return window.location.hostname.toLowerCase().startsWith(SOCIAL_HOST_PREFIX) || forcedSocial();
 }
 
