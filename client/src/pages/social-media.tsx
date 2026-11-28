@@ -730,7 +730,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
         </div>
       )}
 
-      {!all && tab === "overview" && <SocialReconnectBanner businessId={businessId} business={String(businessId)} />}
+      {!all && !seat && tab === "overview" && <SocialReconnectBanner businessId={businessId} business={String(businessId)} />}
       {!all && tab === "overview" && <SocialOverview business={String(businessId)} businessId={businessId} accounts={accounts} />}
       {!all && tab === "overview" && <SocialWeek businessId={businessId} all={false} business={String(businessId)} />}
       {/* Overview: the last 7 days by network (components/social-analytics.tsx) and the next free posting times (components/social-queue.tsx). */}
