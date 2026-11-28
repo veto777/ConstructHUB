@@ -123,8 +123,9 @@ function withSiteParam(path: string, site: "main" | "social"): string {
 }
 
 export function isSocialSite(): boolean {
-  if (typeof window === "undefined" || !window.location) return false; // a server render with a bare window stub has no address
-  return window.location.hostname.toLowerCase().startsWith(SOCIAL_HOST_PREFIX) || forcedSocial();
+  const host = typeof window === "undefined" ? undefined : window.location?.hostname; // a server render or a bare window stub has no address
+  if (typeof host !== "string") return false;
+  return host.toLowerCase().startsWith(SOCIAL_HOST_PREFIX) || forcedSocial();
 }
 
 /** The main site's address for a path, from the social site: social.constructhub.us → constructhub.us (port kept). */
