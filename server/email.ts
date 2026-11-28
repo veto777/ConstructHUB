@@ -339,19 +339,27 @@ function getFooterHtml(companyName: string, baseUrl: string, unsubscribeUrl: str
   `;
 }
 
-export async function sendVerificationEmail(to: string, token: string, baseUrl: string) {
+/**
+ * The sign-up verification email's message. `social` is for a sign-up that came
+ * in on ConstructHUB Social's host (server/site-context.ts): the wording names
+ * that product while the sender, shell and 24-hour link are unchanged. Pure so
+ * the wording can be asserted without a send.
+ */
+export function verificationEmailMessage(to: string, token: string, baseUrl: string, opts: { social?: boolean } = {}) {
   const verifyUrl = `${baseUrl}/api/auth/verify-email?token=${token}`;
+  const product = opts.social ? "ConstructHUB Social" : "ConstructHUB";
+  const tagline = opts.social ? "Social Media Suite" : "Contractor Services Platform";
 
-  await sendWithFallback({
-    from: `"ConstructHUB" <${process.env.SMTP_EMAIL}>`,
+  return {
+    from: `"${product}" <${process.env.SMTP_EMAIL}>`,
     to,
-    subject: "Verify your email — ConstructHUB",
+    subject: `Verify your email — ${product}`,
     html: `
       <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 32px; background: #ffffff;">
         <div style="text-align: center; margin-bottom: 24px;">
-          <img src="${baseUrl}/chub-logo-square-text.png" alt="ConstructHUB" style="width: 60px; height: 60px; border-radius: 12px;" />
-          <h1 style="color: #F97316; font-size: 24px; margin: 12px 0 0;">ConstructHUB</h1>
-          <p style="color: #666; font-size: 13px; margin-top: 4px;">Contractor Services Platform</p>
+          <img src="${baseUrl}/chub-logo-square-text.png" alt="${product}" style="width: 60px; height: 60px; border-radius: 12px;" />
+          <h1 style="color: #F97316; font-size: 24px; margin: 12px 0 0;">${product}</h1>
+          <p style="color: #666; font-size: 13px; margin-top: 4px;">${tagline}</p>
         </div>
         <h2 style="font-size: 18px; color: #1a1a2e;">Verify your email</h2>
         <p style="color: #444; line-height: 1.6;">Click the button below to verify your email address and activate your account.</p>
@@ -361,7 +369,11 @@ export async function sendVerificationEmail(to: string, token: string, baseUrl: 
         <p style="color: #888; font-size: 12px;">This link expires in 24 hours. If you didn't create an account, you can ignore this email.</p>
       </div>
     `,
-  });
+  };
+}
+
+export async function sendVerificationEmail(to: string, token: string, baseUrl: string, opts: { social?: boolean } = {}) {
+  await sendWithFallback(verificationEmailMessage(to, token, baseUrl, opts));
 }
 
 export async function sendContractEmail(to: string, token: string, packageName: string, monthlyPrice: number, baseUrl: string) {

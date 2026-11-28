@@ -51,7 +51,7 @@ describe("film readiness", () => {
     // (2026-10-15: the GBP channel sends to the GBP queue, which knows only Post now / Schedule).
     expect(page.match(/disabled=\{!!draftOnlyBlocker \|\| mutation.isPending\}/g)).toHaveLength(1);
     expect(page).toContain("const draftOnlyBlocker = draftBlocker ||");
-    expect(page).toContain("const postBlocker = draftBlocker || tiktokBlocker;");
+    expect(page).toContain("const postBlocker = draftBlocker || tiktokBlocker || youtubeBlocker;");
     expect(page).toContain('aria-describedby={setupProblem ? "social-setup-reason" : undefined}');
     expect(page).toContain("{postBlocker && !setupProblem && (");
   });

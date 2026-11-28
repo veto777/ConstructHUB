@@ -224,7 +224,7 @@ describe('agency business scope',()=>{
     expect(await put({enabled:true})).toEqual({status:400,body:{message:'Choose accounts before enabling auto mode'}});
     expect((await put({cadence:99})).body.message).toBe('Posts per period must be a whole number from 1 to 7.');
     expect((await put({timezone:'Mars/Olympus'})).body.message).toBe('Enter a valid timezone, for example America/New_York.');
-    expect((await put({aiDailyBudget:25})).body.message).toBe('Daily AI budget must be a whole number from 0 to 20.');
+    expect((await put({aiDailyBudget:25})).body.message).toBe('Daily writing help must be a whole number from 0 to 20.');
     expect((await put({unexpected:true})).body.message).toBe('Invalid Social Media input');
   });
 

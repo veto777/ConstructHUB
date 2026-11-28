@@ -127,7 +127,7 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.GBP_TOKEN_KEY)("the cl
     ]);
     expect((await nativePendingList(session, tenant, 999999)).pages.map((p) => p.name)).toEqual(["Construct HUB", "Other Page"]);
     await expect(nativePendingList(session, "chu1b0", 999999)).rejects.toThrow(/expired/);   // someone else's tenant
-    expect(await nativeFinalize(session, tenant, 999999, ["1336027662933910"])).toBe(1);
+    expect(await nativeFinalize(session, tenant, 999999, ["1336027662933910"])).toBe(2);   // a picked Facebook Page also connects its linked Instagram
     const igSession = await savePending(tenant, 999999, "instagram", [{ id: "1336027662933910", name: "Construct HUB", token: "PAGE_TOKEN", picture: null, ig: { id: "17841467935668597", username: "constructhubapp", picture: null } }]);
     expect(await nativeFinalize(igSession, tenant, 999999, ["17841467935668597"])).toBe(1);
     const accts = await new NativeClient(tenant).accounts();

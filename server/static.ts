@@ -6,18 +6,21 @@ import {
   SITE_DOMAINS,
   isPortalHost,
   isClientHost,
+  isSocialHost,
   requestHost,
+  SOCIAL_HOST,
 } from "./site-context";
+import { SOCIAL_PUBLIC_ROUTES, isSocialSitePath } from "@shared/social-site";
 import { MARKETING_ROUTES, canonicalPath } from "@shared/seo";
 import { isKnownPath, marketingRouteForCase } from "@shared/app-routes";
 import { pageMetaFor } from "@shared/route-meta";
-import { withRouteMeta, withSeoHead } from "./seo-html";
+import { withRouteMeta, withSeoHead, withSocialSeoHead } from "./seo-html";
 import { withGoogleTag } from "./google-tag";
 import { withMetaPixel } from "./meta-pixel";
 import { registerAdsLanding, ADS_LANDING_PATHS } from "./ads-landing";
 import { registerAdsLandingRecording } from "./ads-landing-recording";
 
-export { withRouteMeta, withSeoHead };
+export { withRouteMeta, withSeoHead, withSocialSeoHead };
 
 const CANONICAL_HOST = PRIMARY_DOMAIN;
 const BASE = `https://${CANONICAL_HOST}`;
@@ -32,6 +35,10 @@ export const PUBLIC_ROUTES: readonly string[] = [...MARKETING_ROUTES];
 
 /** Where the build writes the prerendered pages (script/prerender.ts), under dist/public. */
 export const PRERENDER_DIR = "prerender";
+/** Where the build writes ConstructHUB Social's prerendered public pages (shared/social-site.ts SOCIAL_PUBLIC_ROUTES). */
+export const SOCIAL_PRERENDER_DIR = "prerender-social";
+/** ConstructHUB Social's one origin: its pages name it as their canonical, and its sitemap lists it. */
+export const SOCIAL_BASE = `https://${SOCIAL_HOST}`;
 /** The build's lastmod dates for the sitemap (script/build.ts), next to dist/index.cjs. */
 export const SEO_MANIFEST = "seo-manifest.json";
 
@@ -55,6 +62,17 @@ export function buildSitemap(lastmod: Readonly<Record<string, string>> = {}, fal
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
 }
 
+/** ConstructHUB Social's sitemap: its own public pages on its own host. */
+export function buildSocialSitemap(date = new Date().toISOString().slice(0, 10)): string {
+  const urls = SOCIAL_PUBLIC_ROUTES.map((r) => `  <url><loc>${SOCIAL_BASE}${r}</loc><lastmod>${date}</lastmod></url>`).join("\n");
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
+}
+
+/** ConstructHUB Social's robots.txt: a public site — its pages may be crawled, its API and app may not. */
+export function socialRobotsTxt(): string {
+  return `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /social-media\nDisallow: /settings\nDisallow: /welcome\nDisallow: /plans\nDisallow: /brands\nDisallow: /agency\n\nSitemap: ${SOCIAL_BASE}/sitemap.xml\n`;
+}
+
 /** The hashed bundles a build's index.html loads (/assets/index-….js, /assets/index-….css). */
 const assetRefs = (html: string) => [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]);
 
@@ -68,15 +86,15 @@ const assetRefs = (html: string) => [...html.matchAll(/(?:src|href)="(\/assets\/
  * bundle the current index.html loads, or the shell serves that page. Empty
  * when the build shipped without them (the prerender step is allowed to fail).
  */
-export function loadPrerenderedPages(distPath: string, indexHtml?: string): Map<string, string> {
+export function loadPrerenderedPages(distPath: string, indexHtml?: string, routes: readonly string[] = MARKETING_ROUTES, subdir = PRERENDER_DIR): Map<string, string> {
   const pages = new Map<string, string>();
-  const dir = path.join(distPath, PRERENDER_DIR);
+  const dir = path.join(distPath, subdir);
   if (!fs.existsSync(dir)) return pages;
   let current: string[] = [];
   try {
     current = assetRefs(indexHtml ?? fs.readFileSync(path.join(distPath, "index.html"), "utf-8"));
   } catch { /* no index.html: nothing to match against */ }
-  for (const route of MARKETING_ROUTES) {
+  for (const route of routes) {
     const file = path.join(dir, route === "/" ? "" : route.slice(1), "index.html");
     try {
       const html = fs.readFileSync(file, "utf-8");
@@ -140,6 +158,8 @@ export function serveStatic(app: Express, distPath = path.resolve(__dirname, "pu
   // pages only — never the CRM app or the client portal, which keep `indexHtml`.
   for (const [route, html] of prerendered) prerendered.set(route, withMetaPixel(withGoogleTag(html)));
   const marketingHtml = withMetaPixel(withGoogleTag(indexHtml));
+  // ConstructHUB Social's own public pages (its host only), prerendered the same way; the shell otherwise.
+  const socialPrerendered = loadPrerenderedPages(distPath, indexHtml, SOCIAL_PUBLIC_ROUTES, SOCIAL_PRERENDER_DIR);
   const builtOn = fs.statSync(path.resolve(distPath, "index.html")).mtime.toISOString().slice(0, 10);
   const sitemapXml = buildSitemap(readLastmod(path.resolve(distPath, "..")), builtOn);
 
@@ -155,6 +175,13 @@ export function serveStatic(app: Express, distPath = path.resolve(__dirname, "pu
     const host = requestHost(req);
     if (isPortalHost(host) || isClientHost(host)) return next();
 
+    // ConstructHUB Social lives on ONE host (the primary domain's): the networks send a connect back to the primary
+    // domain, and the cookie that ties it to this browser is set on that domain (server/social/oauth-state.ts).
+    if (isSocialHost(host)) {
+      if (host !== SOCIAL_HOST && process.env.NODE_ENV === "production") return res.redirect(301, `${SOCIAL_BASE}${req.originalUrl}`);
+      return next();
+    }
+
     const wwwOf = SITE_DOMAINS.find((d) => host === `www.${d}`);
     if (wwwOf) {
       return res.redirect(301, `https://${wwwOf}${req.originalUrl}`);
@@ -167,6 +194,7 @@ export function serveStatic(app: Express, distPath = path.resolve(__dirname, "pu
     if (isPortalHost(requestHost(req)) || isClientHost(requestHost(req))) {
       return res.type("text/plain").send(`User-agent: *\nDisallow: /\n`);
     }
+    if (isSocialHost(requestHost(req))) return res.type("text/plain").send(socialRobotsTxt());
     res
       .type("text/plain")
       // Google only (owner, 2026-10-16); server/bot-firewall.ts enforces it for the bots that ignore this file.
@@ -186,11 +214,13 @@ export function serveStatic(app: Express, distPath = path.resolve(__dirname, "pu
 
   app.get("/sitemap.xml", (req, res) => {
     if (isPortalHost(requestHost(req)) || isClientHost(requestHost(req))) return res.status(404).type("text/plain").send("Not found");
+    if (isSocialHost(requestHost(req))) return res.type("application/xml").send(buildSocialSitemap(builtOn));
     res.type("application/xml").send(sitemapXml);
   });
 
   // The prerendered files are served only at their page's own URL (below), never as /prerender/….
   app.use(`/${PRERENDER_DIR}`, (_req, res) => { res.status(404).type("text/plain").send("Not found"); });
+  app.use(`/${SOCIAL_PRERENDER_DIR}`, (_req, res) => { res.status(404).type("text/plain").send("Not found"); });
 
   const assetsDir = path.join(distPath, HASHED_ASSETS_PREFIX);
   // Self-hosted fonts (client/public/fonts): a family is replaced by renaming its file, so they cache like hashed assets.
@@ -232,6 +262,20 @@ export function serveStatic(app: Express, distPath = path.resolve(__dirname, "pu
       return res.type("html").send(html);
     }
     const pagePath = canonicalPath(req.originalUrl);
+    // ConstructHUB Social's host: its own public pages (a snapshot for a signed-out visitor), its sign-in page and
+    // its app. Every page names the social host as its canonical. A path the product does not have belongs to the
+    // main site: the browser is sent to the same path there (a retired or unknown path gets the main site's 404).
+    if (isSocialHost(requestHost(req))) {
+      res.setHeader("Vary", "Cookie");
+      if (!isSocialSitePath(pagePath)) {
+        const query = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
+        return res.redirect(302, `${BASE}${pagePath}${query}`);
+      }
+      const snapshot = socialPrerendered.get(pagePath);
+      if (snapshot && !isSignedIn(req)) return res.type("html").send(snapshot);
+      if (!SOCIAL_PUBLIC_ROUTES.includes(pagePath)) res.setHeader("X-Robots-Tag", "noindex");
+      return res.type("html").send(withSocialSeoHead(indexHtml, pagePath, SOCIAL_BASE));
+    }
     // A marketing page in the wrong case ("/FEATURES/GBP") moves to its one URL.
     const cased = marketingRouteForCase(pagePath);
     if (cased) {

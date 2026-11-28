@@ -16,6 +16,7 @@
  */
 
 import { SOCIAL_LINKS } from "@shared/social-links";
+import { SOCIAL_PRODUCT_NAME } from "@shared/social-plans";
 import { signatureHtml, signatureText } from "../email-signature";
 
 export type EmailMessage = { subject: string; html: string; text: string };
@@ -43,6 +44,8 @@ export type EmailLayoutOptions = {
   /** Small print above the footer. */
   note?: string | null;
   footer?: string | null;
+  /** The product the email speaks for ("ConstructHUB" unless the sign-up came from ConstructHUB Social's host). */
+  brand?: string;
   /** Public origin for the logo. */
   baseUrl: string;
 };
@@ -130,19 +133,20 @@ function stepsHtml(steps: { text: string; url?: string }[]): string {
  */
 export function emailLayout(opts: EmailLayoutOptions): { html: string; text: string } {
   const base = safeUrl(opts.baseUrl) ?? "https://constructhub.us";
+  const brand = opts.brand ?? BRAND;
   const logo = `${base.replace(/\/+$/, "")}/chub-logo-square-text.png`;
   const cta = opts.cta && safeUrl(opts.cta.url) ? { label: opts.cta.label, url: safeUrl(opts.cta.url)! } : null;
   const secondary = (opts.secondary ?? []).filter((link) => safeUrl(link.url)).map((link) => ({ label: link.label, url: safeUrl(link.url)! }));
   const follow = (opts.follow ?? []).filter((link) => safeUrl(link.url)).map((link) => ({ label: link.label, url: safeUrl(link.url)! }));
   const intro = paragraphs(opts.intro);
-  const footer = opts.footer ?? `You're receiving this because you have a ${BRAND} account. Questions? Reply to this email or write to support@constructhub.us.`;
+  const footer = opts.footer ?? `You're receiving this because you have a ${brand} account. Questions? Reply to this email or write to support@constructhub.us.`;
 
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${esc(opts.title)}</title></head>
 <body style="margin:0;padding:0;background:#f4f1ec;font-family:'Segoe UI','Helvetica Neue',Arial,sans-serif;">
 <div style="max-width:600px;margin:0 auto;padding:28px 16px;">
 <div style="text-align:center;margin-bottom:18px;">
-<img src="${esc(logo)}" alt="${BRAND}" width="56" height="56" style="width:56px;height:56px;border-radius:12px;" />
-<div style="color:${INK};font-size:20px;font-weight:800;letter-spacing:-0.3px;margin-top:8px;">${BRAND}</div>
+<img src="${esc(logo)}" alt="${esc(brand)}" width="56" height="56" style="width:56px;height:56px;border-radius:12px;" />
+<div style="color:${INK};font-size:20px;font-weight:800;letter-spacing:-0.3px;margin-top:8px;">${esc(brand)}</div>
 </div>
 <div style="background:#ffffff;border:1px solid #e5e7eb;border-radius:14px;overflow:hidden;">
 <div style="background:linear-gradient(135deg,#1a1a2e 0%,#16213e 50%,#0f3460 100%);padding:22px 28px;">
@@ -159,7 +163,7 @@ ${opts.note ? `<p style="color:${MUTED};font-size:12px;line-height:1.6;margin:12
 ${signatureHtml()}
 </div>
 </div>
-${follow.length ? `<p style="color:${MUTED};font-size:12px;line-height:1.8;text-align:center;margin:18px 0 0;">Follow ${BRAND}: ${follow.map((link) => `<a href="${esc(link.url)}" style="color:${MUTED};font-weight:600;text-decoration:underline;margin:0 6px;">${esc(link.label)}</a>`).join("")}</p>` : ""}
+${follow.length ? `<p style="color:${MUTED};font-size:12px;line-height:1.8;text-align:center;margin:18px 0 0;">Follow ${esc(brand)}: ${follow.map((link) => `<a href="${esc(link.url)}" style="color:${MUTED};font-weight:600;text-decoration:underline;margin:0 6px;">${esc(link.label)}</a>`).join("")}</p>` : ""}
 <p style="color:#9ca3af;font-size:11px;line-height:1.6;text-align:center;margin:18px 0 0;">${esc(footer)}</p>
 </div>
 </body></html>`;
@@ -181,7 +185,7 @@ ${follow.length ? `<p style="color:${MUTED};font-size:12px;line-height:1.8;text-
   if (secondary.length) textParts.push("");
   if (opts.note) textParts.push(opts.note, "");
   if (follow.length) {
-    textParts.push(`Follow ${BRAND}:`);
+    textParts.push(`Follow ${brand}:`);
     for (const link of follow) textParts.push(`${link.label}: ${link.url}`);
     textParts.push("");
   }
@@ -293,6 +297,40 @@ export function welcomeEmail(input: { displayName: string | null; email: string;
       { label: "Notification settings", url: `${base}/settings?tab=notifications` },
     ],
     note: "Every invoice, receipt and plan change is emailed to this address and kept under Settings → Billing & Plans.",
+    follow: SOCIAL_LINKS.map((link) => ({ label: link.name, url: link.url })),
+  });
+  return { subject, html, text };
+}
+
+/**
+ * The welcome for a sign-up on ConstructHUB Social's host (social.<domain> —
+ * server/site-context.ts). Same shell and sender as the main-site welcome;
+ * the copy is that product's and its three first steps are the social app's
+ * own pages (shared/social-site.ts SOCIAL_APP_PATHS + /social-media).
+ */
+export function socialWelcomeEmail(input: { displayName: string | null; email: string; baseUrl: string }): EmailMessage {
+  const base = input.baseUrl.replace(/\/+$/, "");
+  const name = input.displayName?.trim() || null;
+  const subject = `Welcome to ${SOCIAL_PRODUCT_NAME}${name ? `, ${name}` : ""}`;
+  const { html, text } = emailLayout({
+    baseUrl: base,
+    brand: SOCIAL_PRODUCT_NAME,
+    title: subject,
+    intro: [
+      `Your account (${input.email}) is verified and ready. ${SOCIAL_PRODUCT_NAME} lets you write a post once and publish it to every social network your business is on.`,
+      "Here's how to get going:",
+    ],
+    steps: [
+      { text: "Add your brand — its name, logo and colors.", url: `${base}/brands` },
+      { text: "Connect your social accounts — Facebook, Instagram and more.", url: `${base}/social-media/accounts` },
+      { text: "Publish your first post — write it once and it goes out everywhere.", url: `${base}/social-media/compose` },
+    ],
+    cta: { label: `Open ${SOCIAL_PRODUCT_NAME}`, url: `${base}/` },
+    secondary: [
+      { label: "Plans & billing", url: `${base}/plans` },
+      { label: "Settings", url: `${base}/settings` },
+    ],
+    note: "Every invoice, receipt and plan change is emailed to this address and kept under Plans.",
     follow: SOCIAL_LINKS.map((link) => ({ label: link.name, url: link.url })),
   });
   return { subject, html, text };

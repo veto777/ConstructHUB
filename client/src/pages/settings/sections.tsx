@@ -98,6 +98,7 @@ const TAB_ALIASES: Record<string, { section: SettingsSectionId; view?: string }>
   api: { section: "api-keys" },
   "api-keys": { section: "api-keys" },
   "api-usage": { section: "api-usage" },
+  webhooks: { section: "api-keys", view: "webhooks" },
   audit: { section: "audit-log" },
   activity: { section: "audit-log" },
   "audit-log": { section: "audit-log" },

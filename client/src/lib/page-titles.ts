@@ -47,6 +47,7 @@ export const APP_PAGE_TITLES: Readonly<Record<string, string>> = {
   "/social-media/calendar": "Calendar · Social Media",
   "/social-media/compose": "New post · Social Media",
   "/social-media/posts": "Posts · Social Media",
+  "/social-media/logs": "Logs · Social Media",
   "/social-media/analytics": "Analytics · Social Media",
   "/social-media/inbox": "Inbox · Social Media",
   "/social-media/accounts": "Accounts · Social Media",

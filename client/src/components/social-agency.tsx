@@ -9,6 +9,7 @@ import { GoogleSectionHeader, GoogleList, GoogleListRow, GooglePill } from "@/co
 import { useToast } from "@/hooks/use-toast";
 import { NetworkIcon, networkName } from "@/components/social-week";
 import { destinationSchema, platforms, type Destination } from "@shared/social";
+import { businessWord, suiteTerms, suiteWords } from "@/lib/site";
 
 // Google's rounded field shape for the native selects (the surface supplies the hairline colour).
 const selectClass = "h-10 w-full rounded-full border border-input bg-background px-4 text-sm";
@@ -35,7 +36,7 @@ export function BusinessSelector({ value, onChange, accountTotal }: { value: str
   const { toast } = useToast();
   const { data, error } = useQuery<any>({ queryKey: ["/api/social", "businesses", search, offset, linked], queryFn: async () => (await apiRequest("GET", `/api/social/businesses?${new URLSearchParams({ search, offset: String(offset), linked })}`)).json() });
   const { data: jobs } = useQuery<any>({ queryKey: ["/api/social", "bulk", jobOffset, jobSearch], enabled: bulk, refetchInterval: 15000, queryFn: async () => (await apiRequest("GET", `/api/social/bulk?offset=${jobOffset}&search=${encodeURIComponent(jobSearch)}`)).json() });
-  const mutation = useMutation({ mutationFn: async (body: any) => (await apiRequest("POST", "/api/social/bulk", body)).json(), onSuccess: () => { refreshSocial(); setRequestId(crypto.randomUUID()); toast({ title: "Bulk work queued", description: "Review each business result below." }); }, onError: (e: Error) => toast({ title: "Bulk action failed", description: e.message, variant: "destructive" }) });
+  const mutation = useMutation({ mutationFn: async (body: any) => (await apiRequest("POST", "/api/social/bulk", body)).json(), onSuccess: () => { refreshSocial(); setRequestId(crypto.randomUUID()); toast({ title: "Bulk work queued", description: `Review each ${businessWord()} result below.` }); }, onError: (e: Error) => toast({ title: "Bulk action failed", description: e.message, variant: "destructive" }) });
   const ids = Object.keys(selected).map(Number);
   // Owner, 2026-10-12: "i did not know you can select a company". An account with one business opens it at once;
   // with more, each row has a visible Open button and the hint above the list says what to do.
@@ -47,16 +48,16 @@ export function BusinessSelector({ value, onChange, accountTotal }: { value: str
     mutation.mutate({ requestId, businessIds: ids, kind, ...(kind === "post" ? { text, draft, mediaUrls: bulkMedia.split("\n").map(v => v.trim()).filter(Boolean), ...(schedule ? { scheduledTime: new Date(schedule).toISOString() } : {}) } : {}), ...(kind === "settings" ? { enabled, mode, cadences: ids.map(businessId => ({ businessId, cadence: selected[businessId].cadence, period: selected[businessId].period })) } : {}) });
   }
   if (value && !expanded) return (
-    <section className="flex min-w-0 flex-wrap items-center justify-between gap-2" aria-label="Selected business">
-      <p className="min-w-0 break-words text-sm font-medium">{value === "all" ? "All-clients calendar" : data?.items?.find((b: any) => String(b.id) === value)?.business_name || "Selected business"}</p>
-      <GooglePill size="sm" onClick={() => setExpanded(true)} label="Change business / bulk actions" testId="button-change-business" />
+    <section className="flex min-w-0 flex-wrap items-center justify-between gap-2" aria-label={`Selected ${businessWord()}`}>
+      <p className="min-w-0 break-words text-sm font-medium">{value === "all" ? "All-clients calendar" : data?.items?.find((b: any) => String(b.id) === value)?.business_name || `Selected ${businessWord()}`}</p>
+      <GooglePill size="sm" onClick={() => setExpanded(true)} label={`Change ${businessWord()} / bulk actions`} testId="button-change-business" />
     </section>
   );
   return (
     <section>
       <GoogleSectionHeader
-        title="Business"
-        description={error ? "Businesses unavailable." : data ? (data.total === 0 ? "No businesses yet. Add one in Locations, then come back here." : data.total === 1 ? "Your business. Open it to connect accounts, write posts and set auto mode." : `${data.total} businesses. Click Open on the one you want to work on.`) : "Loading businesses…"}
+        title={businessWord("one", true)}
+        description={suiteWords(error ? "Businesses unavailable." : data ? (data.total === 0 ? "No businesses yet. Add one in Locations, then come back here." : data.total === 1 ? "Your business. Open it to connect accounts, write posts and set auto mode." : `${data.total} businesses. Click Open on the one you want to work on.`) : "Loading businesses…")}
         actions={<>
           {value && <GooglePill size="sm" onClick={() => setExpanded(false)} label="Close switcher" />}
           {/* Account total, not the search-filtered page total: a search narrowed to one match must not hide the all-clients view. */}
@@ -66,31 +67,31 @@ export function BusinessSelector({ value, onChange, accountTotal }: { value: str
       />
       <div className="space-y-4">
         <Toolbar
-          search={{ value: search, onChange: (v) => { setSearch(v); setOffset(0); }, placeholder: "Search businesses" }}
+          search={{ value: search, onChange: (v) => { setSearch(v); setOffset(0); }, placeholder: `Search ${businessWord("many")}` }}
           filters={
             <select aria-label="Google linkage filter" className={selectClass} value={linked} onChange={e => { setLinked(e.target.value); setOffset(0); }}>
-              <option value="all">All businesses</option>
+              <option value="all">All {businessWord("many")}</option>
               <option value="linked">Google linked</option>
               <option value="unlinked">Not linked</option>
             </select>
           }
         />
-        {error && <p role="alert" className="text-sm text-destructive">Could not load businesses.</p>}
+        {error && <p role="alert" className="text-sm text-destructive">Could not load {businessWord("many")}.</p>}
         {/* The account-total call decides which empty state applies: an empty account says so (and
-            points at Locations) even mid-search; a live search/filter with businesses in the account
+            points at where one is added) even mid-search; a live search/filter with businesses in the account
             says nothing matched. The page result's own total can't tell those apart — it is already
             filtered, so a zero-match search reports total 0. */}
         {!error && data && (data.items || []).length === 0 && accountTotal === 0 && (
           <div className="rounded-xl border bg-card py-12 text-center" data-testid="empty-social-businesses">
-            <p className="text-sm font-medium">No businesses yet</p>
+            <p className="text-sm font-medium">No {businessWord("many")} yet</p>
             <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
-              Add a location to start posting — it appears here as a business you can connect to Google and the social platforms.
+              {suiteTerms().addLabel} to start posting — it appears here as a {businessWord()} you can connect to Google and the social platforms.
             </p>
-            <GooglePill className="mt-4" href="/locations" label="Add a location" testId="link-add-location" />
+            <GooglePill className="mt-4" href={suiteTerms().addHref} label={suiteTerms().addLabel} testId="link-add-location" />
           </div>
         )}
         {!error && data && (data.items || []).length === 0 && accountTotal != null && accountTotal > 0 && (
-          <p className="text-sm text-muted-foreground" data-testid="text-no-business-match">No businesses match your search or filter.</p>
+          <p className="text-sm text-muted-foreground" data-testid="text-no-business-match">No {businessWord("many")} match your search or filter.</p>
         )}
         {(data?.items || []).length > 0 && (
           <GoogleList testId="list-social-businesses">
@@ -109,16 +110,16 @@ export function BusinessSelector({ value, onChange, accountTotal }: { value: str
             ))}
           </GoogleList>
         )}
-        <Pager offset={offset} setOffset={setOffset} more={offset + 25 < (data?.total || 0)} label="businesses" />
+        <Pager offset={offset} setOffset={setOffset} more={offset + 25 < (data?.total || 0)} label={businessWord("many")} />
         {bulk && <div className="space-y-3 g-divider pt-4">
-          <h3 className="g-card__title g-card__title--md">Bulk actions for {ids.length} selected businesses</h3>
+          <h3 className="g-card__title g-card__title--md">Bulk actions for {ids.length} selected {businessWord("many")}</h3>
           <div className="flex flex-wrap gap-2">
             <GooglePill size="sm" onClick={() => setSelected(old => ({ ...old, ...Object.fromEntries((data?.items || []).map((b: any) => [b.id, old[b.id] || { name: b.business_name, cadence: 1, period: "week" }])) }))} label="Select this page" />
             <GooglePill size="sm" onClick={() => setSelected({})} label="Clear selection" />
           </div>
-          <p className="text-sm text-muted-foreground">Selection is retained across search pages, up to 1,000 businesses. Each business uses its saved destination mapping.</p>
+          <p className="text-sm text-muted-foreground">Selection is retained across search pages, up to 1,000 {businessWord("many")}. Each {businessWord()} uses its saved destination mapping.</p>
           <Textarea aria-label="Bulk post text" placeholder="Update for {business} in {city}. Call {phone}." value={text} onChange={e => { setText(e.target.value); setRequestId(crypto.randomUUID()); }} />
-          <p className="text-xs text-muted-foreground">Variables: {"{business}, {city}, {phone}"}. Missing facts fail that business with a visible error. Attachments are shared across selected businesses; each destination must satisfy its platform requirements.</p>
+          <p className="text-xs text-muted-foreground">Variables: {"{business}, {city}, {phone}"}. Missing facts fail that {businessWord()} with a visible error. Attachments are shared across selected {businessWord("many")}; each destination must satisfy its platform requirements.</p>
           <Textarea aria-label="Bulk media URLs" placeholder="Public HTTPS media URLs, one per line (optional)" value={bulkMedia} onChange={e => { setBulkMedia(e.target.value); setRequestId(crypto.randomUUID()); }} />
           <Input aria-label="Bulk schedule time" type="datetime-local" value={schedule} onChange={e => setSchedule(e.target.value)} />
           <div className="flex flex-wrap gap-2">
@@ -126,7 +127,7 @@ export function BusinessSelector({ value, onChange, accountTotal }: { value: str
             <GooglePill disabled={!ids.length || !text.trim() || mutation.isPending} onClick={() => enqueue("post", false)} label="Queue bulk posts" />
           </div>
           <details>
-            <summary className="cursor-pointer text-sm font-medium g-accent">Per-business cadence (defaults to once a week)</summary>
+            <summary className="cursor-pointer text-sm font-medium g-accent">Per-{businessWord()} cadence (defaults to once a week)</summary>
             <div className="mt-2 max-h-64 space-y-2 overflow-auto">
               {ids.map(id => (
                 <div key={id} className="flex items-center gap-2">
@@ -150,9 +151,9 @@ export function BusinessSelector({ value, onChange, accountTotal }: { value: str
           <div className="flex flex-wrap gap-2">
             {[["settings", "Enable selected auto modes"], ["disable", "Disable selected auto modes"], ["sync", "Refresh selected GBP sources"], ["generate", "Generate selected drafts"]].map(([kind, label]) => <GooglePill key={kind} disabled={!ids.length || mutation.isPending} onClick={() => enqueue(kind === "disable" ? "settings" : kind, true, kind !== "disable")} label={label} />)}
           </div>
-          <p className="text-xs text-muted-foreground">Enabling uses each business&rsquo;s existing content mix and AI budget. Automatic publishing is explicit permission for every selected business. Shared owner AI limits still apply.</p>
+          <p className="text-xs text-muted-foreground">{`Enabling uses each ${businessWord()}’s existing content mix and daily writing limit. Automatic publishing is explicit permission for every selected ${businessWord()}. The account-wide daily writing limit still applies.`}</p>
           <h3 className="g-card__title g-card__title--md">Bulk results</h3>
-          <Input aria-label="Search bulk results" type="search" value={jobSearch} onChange={e => { setJobSearch(e.target.value); setJobOffset(0); }} placeholder="Search business or status" />
+          <Input aria-label="Search bulk results" type="search" value={jobSearch} onChange={e => { setJobSearch(e.target.value); setJobOffset(0); }} placeholder={`Search ${businessWord()} or status`} />
           {(jobs?.items || []).length > 0 && <GoogleList>{(jobs?.items || []).map((j: any) => <p key={j.id} className="g-card text-sm">{j.business_name} · {j.kind} · {j.state}{j.error ? <span className="g-closed"> — {j.error}</span> : ""}</p>)}</GoogleList>}
           <Pager offset={jobOffset} setOffset={setJobOffset} more={jobs?.hasMore || false} label="results" />
         </div>}
@@ -166,13 +167,13 @@ export function MappingEditor({ businessId, defaults }: { businessId: number; de
   const choices = draft ?? defaults;
   const { toast } = useToast();
   const { data } = useQuery<any>({ queryKey: ["/api/social", "accounts", businessId, search, offset], queryFn: async () => (await apiRequest("GET", `/api/social/accounts?businessId=${businessId}&search=${encodeURIComponent(search)}&offset=${offset}`)).json() });
-  const mutation = useMutation({ mutationFn: async ({ path, body }: { path: string; body?: any }) => (await apiRequest(path === "/mapping" ? "PUT" : "POST", `/api/social${path}?businessId=${businessId}`, body)).json(), onSuccess: () => { refreshSocial(); toast({ title: "Business account configuration saved" }); }, onError: (e: Error) => toast({ title: "Account mapping", description: e.message, variant: "destructive" }) });
+  const mutation = useMutation({ mutationFn: async ({ path, body }: { path: string; body?: any }) => (await apiRequest(path === "/mapping" ? "PUT" : "POST", `/api/social${path}?businessId=${businessId}`, body)).json(), onSuccess: () => { refreshSocial(); toast({ title: `${businessWord("one", true)} account configuration saved` }); }, onError: (e: Error) => toast({ title: "Account mapping", description: e.message, variant: "destructive" }) });
   const patch = (id: string, values: Partial<Destination>) => setDraft(choices.map(d => d.accountId === id ? { ...d, ...values } : d));
   return (
     <details className="g-card border-t">
-      <summary className="cursor-pointer g-card__title g-card__title--md">Map accounts and pages to this business</summary>
+      <summary className="cursor-pointer g-card__title g-card__title--md">Map accounts and pages to this {businessWord()}</summary>
       <div className="space-y-3 pt-3">
-        <p className="text-sm text-muted-foreground">Choose up to 20 destinations. These become composer defaults and bulk destinations. Saving a mapping pauses this business&rsquo;s auto mode for review.</p>
+        <p className="text-sm text-muted-foreground">{`Choose up to 20 destinations. These become composer defaults and bulk destinations. Saving a mapping pauses this ${businessWord()}’s auto mode for review.`}</p>
         <Input aria-label="Search social accounts" type="search" value={search} onChange={e => { setSearch(e.target.value); setOffset(0); }} placeholder="Search account or platform" />
         {(data?.items || []).map((a: any) => {
           const d = choices.find(d => d.accountId === a.id);
@@ -189,7 +190,7 @@ export function MappingEditor({ businessId, defaults }: { businessId: number; de
         })}
         <Pager offset={offset} setOffset={setOffset} more={data?.hasMore || false} label="accounts" />
         <p className="text-sm text-muted-foreground">{choices.length} destinations selected across pages.</p>
-        <GooglePill disabled={mutation.isPending || choices.length > 20} onClick={() => mutation.mutate({ path: "/mapping", body: { destinations: choices } })} label="Save business mapping" />
+        <GooglePill disabled={mutation.isPending || choices.length > 20} onClick={() => mutation.mutate({ path: "/mapping", body: { destinations: choices } })} label={`Save ${businessWord()} mapping`} />
       </div>
     </details>
   );

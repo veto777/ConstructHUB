@@ -1,6 +1,7 @@
 import { Suspense, createElement, lazy, type ComponentType, type ReactNode } from "react";
 import { Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { isSocialSite } from "@/lib/site";
 import { isChunkLoadError } from "@/lib/stale-build";
 import { reportClientError } from "@/lib/report-client-errors";
 
@@ -74,7 +75,8 @@ export function NothingInRange({ children, className, testId }: { children?: Rea
  *  - Shown ONLY while the real dataset is empty; the moment one real record exists the caller renders the real
  *    thing instead. Never mixed with real rows.
  *  - Built from static fixtures in the client. Nothing is stored, nothing is sent to the server, nothing counts.
- *  - Every number, name and address is obviously made up ("Sample Roofing Co.", "123 Example St") and the whole
+ *  - Every number, name and address is obviously made up ("Sample Roofing Co." — "Sample Coffee Co." on the
+ *    social host, where the customer runs any kind of business — "123 Example St") and the whole
  *    block is badged "Sample data" at the top and dimmed, with an aria-label saying so. A screen reader hears that
  *    label once (the visual badge repeats it, so it is aria-hidden) and then only the CTA: the sample itself is
  *    `inert` + aria-hidden, so nothing in it is read, tabbed to or clicked.
@@ -111,13 +113,13 @@ export function SamplePreview({ children, what, cta, className, testId }: {
 /**
  * The one made-up business the samples are about. Obviously fictional (reserved `.example` domain, "Sample …"
  * name, "Example St") so it can never be mistaken for a real record. Pages build their fixtures from it.
+ * On the social host the sample is a neutral trade (a coffee shop), because a customer there runs any kind of
+ * business; the main site keeps the roofer. Chosen once at module load — a tab is only ever one host.
  */
-export const SAMPLE_BUSINESS = {
-  name: "Sample Roofing Co.",
-  domain: "sample-roofing.example",
-  email: "owner@sample-roofing.example",
-  address: "123 Example St, Sampletown",
-} as const;
+const SAMPLE_ADDRESS = "123 Example St, Sampletown";
+export const SAMPLE_BUSINESS = isSocialSite()
+  ? { name: "Sample Coffee Co.", domain: "sample-coffee.example", email: "owner@sample-coffee.example", address: SAMPLE_ADDRESS } as const
+  : { name: "Sample Roofing Co.", domain: "sample-roofing.example", email: "owner@sample-roofing.example", address: SAMPLE_ADDRESS } as const;
 
 /** A fixture timestamp this long before now, as an ISO string: `sampleAgo({ hours: 3 })`, `sampleAgo({ days: 2 })`. */
 export function sampleAgo({ minutes = 0, hours = 0, days = 0 }: { minutes?: number; hours?: number; days?: number }): string {

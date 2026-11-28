@@ -14,7 +14,9 @@ import { pool } from "../db";
 import { postSchema, postPayload, tiktokPrivacyOf, type Destination } from "../../shared/social";
 import { decryptKey, SocialError } from "./client";
 import { OutstandClient, OUTSTAND_MARK } from "./outstand";
+import { youtubePlan } from "./native-youtube";
 import type { SocialClient } from "./provider";
+import { postLog, snippet } from "./log";
 
 /**
  * A stored connection that is neither of ours (an API key for the third-party provider Social Media used before it
@@ -57,7 +59,7 @@ export async function userLock<T>(
 export async function ownedBusiness(userId: number, businessId: number | null) {
   if (businessId === null) return;
   const { rows: [business] } = await pool.query("SELECT * FROM business_locations WHERE user_id=$1 AND id=$2", [userId, businessId]);
-  if (!business) throw new SocialError("Business not found", 404);
+  if (!business) throw new SocialError("Not found — it may have been removed", 404);
   return business;
 }
 export async function connection(userId: number, make = clientFactory, businessId: number | null = null) {
@@ -86,7 +88,7 @@ export async function validateDestinations(
     const { rows: [config] } = await pool.query("SELECT destinations,connection_hash FROM social_business_config WHERE user_id=$1 AND business_id=$2", [userId, businessId]);
     const { client } = await connection(userId, make, businessId);
     if (!config || config.connection_hash !== client.hash || destinations.some(d => !config.destinations.some((m: Destination) => destinationKey(m) === destinationKey(d))))
-      throw new SocialError("Map these accounts/pages to this business first", 409);
+      throw new SocialError("Map these accounts/pages under Accounts first", 409);
   }
   for (const d of destinations) {
     const a = accounts.find(
@@ -155,36 +157,54 @@ export async function insertPosts(
 }
 export async function createPosts(userId: number, raw: unknown, businessId: number | null = null) {
   const input = postSchema.parse(raw);
-  return userLock(userId, async (c) => {
-    const { rows: existing } = await c.query(
-      "SELECT *, request_hash = $3 AS same_request FROM social_posts WHERE user_id=$1 AND request_id=$2 AND business_id IS NOT DISTINCT FROM $4",
-      [userId, input.requestId, requestFingerprint(input), businessId],
-    );
-    if (existing.length) {
-      if (existing.length !== input.destinations.length || existing.some((p) => !p.same_request))
-        throw new SocialError("This request ID was already used. Check the queue before composing a new post.", 409);
-      return existing.map(({ same_request, ...post }) => post);
-    }
-    if (input.scheduledTime && Date.parse(input.scheduledTime) < Date.now())
-      throw new SocialError("Choose a future schedule time");
-    await validateDestinations(userId, input.destinations, clientFactory, businessId);
-    for (const d of input.destinations) {
-      try {
-        postPayload(d, input.tweaks[d.platform] ?? input.text, input.mediaUrls);
-      } catch (e) {
-        throw new SocialError((e as Error).message);
-      }
-      // TikTok: a post (not a draft) goes out only with the audience the customer picked — never a default.
-      if (!input.draft && d.platform === "tiktok" && !tiktokPrivacyOf(d)) throw new SocialError("Choose who can view this TikTok post.");
-    }
-    await c.query("BEGIN");
+  return userLock(userId, (c) => createPostsLocked(c, userId, input, businessId));
+}
+/**
+ * The part of createPosts that runs under the user lock, on the lock's connection. ./queue.ts calls this directly:
+ * "Add to queue" must hold the same lock from the free-slot lookup to the insert, or two concurrent adds can read
+ * the same slot as free and both land on it. Never takes the lock itself — nesting pg_try_advisory_lock would 409.
+ */
+export async function createPostsLocked(
+  c: PoolClient,
+  userId: number,
+  input: ReturnType<typeof postSchema.parse>,
+  businessId: number | null = null,
+) {
+  const { rows: existing } = await c.query(
+    "SELECT *, request_hash = $3 AS same_request FROM social_posts WHERE user_id=$1 AND request_id=$2 AND business_id IS NOT DISTINCT FROM $4",
+    [userId, input.requestId, requestFingerprint(input), businessId],
+  );
+  if (existing.length) {
+    if (existing.length !== input.destinations.length || existing.some((p) => !p.same_request))
+      throw new SocialError("This request ID was already used. Check the queue before composing a new post.", 409);
+    return existing.map(({ same_request, ...post }) => post);
+  }
+  if (input.scheduledTime && Date.parse(input.scheduledTime) < Date.now())
+    throw new SocialError("Choose a future schedule time");
+  await validateDestinations(userId, input.destinations, clientFactory, businessId);
+  for (const d of input.destinations) {
     try {
-      const rows = await insertPosts(c, userId, input, false, false, undefined, businessId);
-      await c.query("COMMIT");
-      return rows;
+      postPayload(d, input.tweaks[d.platform] ?? input.text, input.mediaUrls);
     } catch (e) {
-      await c.query("ROLLBACK");
-      throw e;
+      throw new SocialError((e as Error).message);
     }
-  });
+    // TikTok: a post (not a draft) goes out only with the audience the customer picked — never a default.
+    if (!input.draft && d.platform === "tiktok" && !tiktokPrivacyOf(d)) throw new SocialError("Choose who can view this TikTok post.");
+    // YouTube through ConstructHUB Direct: one video, and the uploader's own answers, before anything is queued.
+    if (!input.draft && d.platform === "youtube" && (await connection(userId, clientFactory, businessId)).client.provider === "native") {
+      try { youtubePlan(input.tweaks[d.platform] ?? input.text, input.mediaUrls, postPayload(d, input.tweaks[d.platform] ?? input.text, input.mediaUrls).post.target); }
+      catch (e) { throw new SocialError((e as Error).message); }
+    }
+  }
+  await c.query("BEGIN");
+  try {
+    const rows = await insertPosts(c, userId, input, false, false, undefined, businessId);
+    await c.query("COMMIT");
+    for (const p of rows) await postLog(p, input.draft ? "post.created" : input.scheduledTime ? "post.scheduled" : "post.queued", "ok",
+      `${input.scheduledTime && !input.draft ? `For ${input.scheduledTime} · ` : ""}${snippet(p.payload?.post?.content?.text)}`);
+    return rows;
+  } catch (e) {
+    await c.query("ROLLBACK");
+    throw e;
+  }
 }

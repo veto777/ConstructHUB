@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { useUrlParam } from "@/hooks/use-url-param";
 import { NetworkIcon } from "@/components/social-week";
+import { businessWord } from "@/lib/site";
 
 const LABEL: Record<string, string> = { facebook: "Facebook", instagram: "Instagram", instagram_direct: "Instagram (no Facebook Page)", linkedin: "LinkedIn", tiktok: "TikTok", youtube: "YouTube", pinterest: "Pinterest", threads: "Threads", x: "X", twitter: "X", bluesky: "Bluesky", reddit: "Reddit", mastodon: "Mastodon", tumblr: "Tumblr" };
 const NOTE: Record<string, string> = {
@@ -27,6 +28,7 @@ const NOTE: Record<string, string> = {
   reddit: "Your Reddit account · pick a subreddit and a title for each post",
   mastodon: "Your Mastodon profile, on any server",
   tumblr: "Your Tumblr blogs · pick a blog for each post",
+  youtube: "Your YouTube channel · one video per post",
 };
 const BLUESKY_APP_PASSWORDS = "https://bsky.app/settings/app-passwords";
 
@@ -100,7 +102,7 @@ export function SocialConnect({ businessId, networks, accounts, connected, via =
   const [connectError, setConnectError] = useUrlParam("connect_error");
   useEffect(() => {
     if (!connectError) return;
-    const why: Record<string, string> = { expired: "That sign-in link expired. Start again.", cancelled: "The sign-in was cancelled.", failed: "The network didn't let us read your pages. Start again, and allow every permission it asks for." };
+    const why: Record<string, string> = { expired: "That sign-in link expired. Start again.", cancelled: "The sign-in was cancelled.", failed: "The network didn't let us read your pages. Start again, and allow every permission it asks for.", limit: "Your plan's connected accounts are all in use. Remove an account you no longer use, or move to a bigger plan in Settings." };
     toast({ title: "Not connected", description: why[connectError] ?? why.failed, variant: "destructive" });
     setConnectError(null);
   }, [connectError]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -117,7 +119,7 @@ export function SocialConnect({ businessId, networks, accounts, connected, via =
   });
   const reread = useMutation({
     mutationFn: async () => (await apiRequest("POST", `${api}/refresh${scope}`)).json() as Promise<{ accounts: Account[] }>,
-    onSuccess: (d, _v) => { refresh(); if (justConnected) toast({ title: `${LABEL[justConnected] ?? justConnected} connected`, description: `${d.accounts.length} account${d.accounts.length === 1 ? "" : "s"} connected for this business.` }); setJustConnected(null); },
+    onSuccess: (d, _v) => { refresh(); if (justConnected) toast({ title: `${LABEL[justConnected] ?? justConnected} connected`, description: `${d.accounts.length} account${d.accounts.length === 1 ? "" : "s"} connected for this ${businessWord()}.` }); setJustConnected(null); },
     onError: (e) => { setJustConnected(null); toast({ title: "Couldn't read your accounts", description: apiErrorMessage(e), variant: "destructive" }); },
   });
   // Back from a network's sign-in: read the accounts again once.
@@ -132,7 +134,7 @@ export function SocialConnect({ businessId, networks, accounts, connected, via =
   });
   const finalize = useMutation({
     mutationFn: async () => (await apiRequest("POST", `${api}/pending/${encodeURIComponent(token!)}/finalize${scope}`, { pageIds: [...picked] })).json() as Promise<{ accounts: Account[] }>,
-    onSuccess: (d) => { refresh(); setJustConnected(null); toast({ title: "Pages connected", description: `${d.accounts.length} account${d.accounts.length === 1 ? "" : "s"} connected for this business.` }); window.location.reload(); },
+    onSuccess: (d) => { refresh(); setJustConnected(null); toast({ title: "Pages connected", description: `${d.accounts.length} account${d.accounts.length === 1 ? "" : "s"} connected for this ${businessWord()}.` }); window.location.reload(); },
     onError: (e) => toast({ title: "Couldn't connect those pages", description: apiErrorMessage(e), variant: "destructive" }),
   });
   const disconnect = useMutation({
@@ -147,7 +149,7 @@ export function SocialConnect({ businessId, networks, accounts, connected, via =
     <section data-testid="social-connect">
       <GoogleSectionHeader
         title="Connected accounts"
-        description="Connect this business's social accounts once. ConstructHUB posts for you — there's nothing to buy or set up elsewhere."
+        description={`Connect this ${businessWord()}'s social accounts once. ConstructHUB posts for you — there's nothing to buy or set up elsewhere.`}
         actions={<span className={accounts.length ? "g-open text-sm" : "g-text-2 text-sm"}>{accounts.length ? `${accounts.length} connected` : "Not connected"}</span>}
       />
       {token && (
@@ -173,7 +175,7 @@ export function SocialConnect({ businessId, networks, accounts, connected, via =
       )}
       {bluesky && via === "native" && (
         <BlueskyForm api={api} scope={scope} mode={blueskyAuth}
-          onDone={(name) => { setBluesky(false); refresh(); toast({ title: "Bluesky connected", description: `${name} is connected for this business.` }); }}
+          onDone={(name) => { setBluesky(false); refresh(); toast({ title: "Bluesky connected", description: `${name} is connected for this ${businessWord()}.` }); }}
           onCancel={() => setBluesky(false)} />
       )}
       {mastodon && via === "native" && <MastodonForm api={api} scope={scope} onCancel={() => setMastodon(false)} />}
@@ -195,6 +197,16 @@ export function SocialConnect({ businessId, networks, accounts, connected, via =
           );
         })}
       </div>
+      {/* YouTube's API policy wants its terms sentence at the point of connecting (the YouTube panel shows the same one). */}
+      {via === "native" && networks.includes("youtube") && (
+        <p className="mt-3 max-w-3xl text-xs text-muted-foreground" data-testid="social-connect-youtube-terms">
+          By connecting YouTube, you agree to be bound by the{" "}
+          <a className="g-link" href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms of Service</a>.
+          {" "}YouTube is a Google service; the{" "}
+          <a className="g-link" href="http://www.google.com/policies/privacy" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a>{" "}
+          applies. What ConstructHUB stores is in our <a className="g-link" href="/privacy">Privacy Policy</a> (section 4.3).
+        </p>
+      )}
       <p className="mt-3 text-xs text-muted-foreground">
         You sign in on the network's own page; ConstructHUB never sees your password (Bluesky: an app password you can revoke any time). You can remove access any time here or in that network's settings.
         Google Business Profile posts use your Google connection under Google Business.

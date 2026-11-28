@@ -6,6 +6,7 @@ import "./index.css";
 import { inNativeApp } from "./lib/app-shell";
 import { startAdsDoorRecorder } from "./lib/ads-door-recorder";
 import { installDivisionFetch } from "./lib/division-workspace";
+import { isSocialSite } from "./lib/site";
 
 // Inside the iPhone apps: mark <html class="in-app"> before the first render (lib/app-shell.ts).
 inNativeApp();
@@ -28,7 +29,9 @@ const mount = () => createRoot(container).render(<App />);
 if (container.hasAttribute("data-prerendered")) {
   const me = queryClient.prefetchQuery({ queryKey: ["/api/auth/me"] });
   const cap = new Promise((resolve) => setTimeout(resolve, 2500));
-  void Promise.race([me, cap]).finally(mount);
+  // ConstructHUB Social's pages are their own chunk: have it ready too, so the snapshot is replaced by the page, not a blank.
+  const social = isSocialSite() ? import("@/social-site/app").catch(() => null) : null;
+  void Promise.race([Promise.all([me, social]), cap]).finally(mount);
 } else {
   mount();
 }

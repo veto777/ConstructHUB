@@ -4,6 +4,7 @@
  *
  *   SocialAccountStats   one tile per connected account: followers, and reach / views / engagement over 7 or 28 days
  *   SocialPostInsights   on a published post: likes, comments, shares, views; its comments (add, reply, hide, delete); delete the post
+ *   PostComments         the comments thread itself (the Inbox's right pane, components/social-inbox.tsx, shows it too)
  */
 import { useState } from "react";
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -16,6 +17,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { NetworkBadge, networkName } from "@/components/social-week";
+import { businessWord } from "@/lib/site";
 
 type AccountStats = {
   accountId: string; platform: string; name: string; days: number;
@@ -149,7 +151,8 @@ export function SocialPostInsights({ post }: { post: any }) {
   );
 }
 
-function PostComments({ base, scope, postId }: { base: string; scope: string; postId: string }) {
+/** A post's comments with add / reply / hide / delete. `onOwnComment` fires after the user's own comment or reply went out (the Inbox counts it as seen). */
+export function PostComments({ base, scope, postId, onOwnComment }: { base: string; scope: string; postId: string; onOwnComment?: () => void }) {
   const { toast } = useToast();
   const [draft, setDraft] = useState("");
   const qc = useQueryClient();
@@ -170,7 +173,7 @@ function PostComments({ base, scope, postId }: { base: string; scope: string; po
       if (a.kind === "hide") return (await apiRequest("POST", `${path}/hide${scope}`, { hidden: a.hidden })).json();
       return (await apiRequest("DELETE", `${path}${scope}`)).json();
     },
-    onSuccess: (_d, a) => { refresh(); toast({ title: a.kind === "add" ? "Comment posted" : a.kind === "reply" ? "Reply posted" : a.kind === "hide" ? (a.hidden ? "Comment hidden" : "Comment shown") : "Comment deleted" }); },
+    onSuccess: (_d, a) => { refresh(); if (a.kind === "add" || a.kind === "reply") onOwnComment?.(); toast({ title: a.kind === "add" ? "Comment posted" : a.kind === "reply" ? "Reply posted" : a.kind === "hide" ? (a.hidden ? "Comment hidden" : "Comment shown") : "Comment deleted" }); },
     onError: (e) => toast({ title: "That didn't work", description: apiErrorMessage(e), variant: "destructive" }),
   });
   if (list.isLoading) return <p className="text-sm g-text-2">Loading comments…</p>;
@@ -183,7 +186,7 @@ function PostComments({ base, scope, postId }: { base: string; scope: string; po
       {first?.note && <p className="text-sm g-text-2">{first.note}</p>}
       {!first?.note && (
         <div className="space-y-2 border-b pb-3">
-          <Textarea aria-label="Write a comment" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Comment on this post as your business…" data-testid={`input-add-comment-${postId}`} />
+          <Textarea aria-label="Write a comment" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={`Comment on this post as your ${businessWord()}…`} data-testid={`input-add-comment-${postId}`} />
           <GooglePill size="sm" variant="solid" label="Post comment" disabled={act.isPending || !draft.trim()} onClick={send} testId={`button-add-comment-${postId}`} />
         </div>
       )}
@@ -215,7 +218,7 @@ function CommentRow({ c, busy, act, depth = 0 }: { c: Comment; busy: boolean; ac
       </div>
       {replying && (
         <div className="mt-2 space-y-2">
-          <Textarea aria-label={`Reply to ${c.author}`} value={text} onChange={(e) => setText(e.target.value)} placeholder="Write a reply as your business…" />
+          <Textarea aria-label={`Reply to ${c.author}`} value={text} onChange={(e) => setText(e.target.value)} placeholder={`Write a reply as your ${businessWord()}…`} />
           <GooglePill size="sm" variant="solid" label="Post reply" disabled={busy || !text.trim()} onClick={() => { act({ kind: "reply", id: c.id, message: text }); setText(""); setReplying(false); }} testId={`button-send-reply-${c.id}`} />
         </div>
       )}

@@ -4,7 +4,7 @@ import { rm, readFile, mkdir, cp, writeFile } from "fs/promises";
 import { execFileSync } from "child_process";
 import { routeSourceFile } from "../shared/seo";
 import { PUBLIC_ROUTES, SEO_MANIFEST } from "../server/static";
-import { prerenderMarketingPages } from "./prerender";
+import { prerenderMarketingPages, prerenderSocialPages } from "./prerender";
 
 // server deps to bundle to reduce openat(2) syscalls
 // which helps cold start times
@@ -148,6 +148,9 @@ async function prerenderStep() {
   try {
     const result = await prerenderMarketingPages({ publicDir: "dist/public" });
     if (result.apiCalls.length) console.log(`  API calls refused while prerendering (filled in on boot): ${result.apiCalls.join(", ")}`);
+    // ConstructHUB Social's own public pages, for its own host (dist/public/prerender-social).
+    const social = await prerenderSocialPages({ publicDir: "dist/public" });
+    result.failed.push(...social.failed.map((f) => ({ ...f, route: `social${f.route}` })));
     if (result.failed.length) {
       banner([
         `PRERENDER INCOMPLETE: ${result.failed.length} page(s) ship as the SPA shell only:`,

@@ -44,28 +44,36 @@ function noPlan(over: Partial<PlatformAccessEntitlements> = {}): PlatformAccessE
   };
 }
 
-// Feature routes a no-plan session must not reach (a sample across the app).
+// Feature routes a no-plan session must not reach (a sample across the app). The social suite, the agency
+// workspace and the brand locations are NOT here: those prefixes stay open at this gate and self-gate further
+// down (requireModule("socialPublishing"), workspaceEntitled, requirePlan on POST /api/locations) — but the
+// platform tools under /api/locations (the Places search, logo, imports) stay closed.
 const FEATURE_PATHS = [
   "/api/search/results", "/api/search", "/api/search-results/recent", "/api/lsa/leads", "/api/lsa/status",
-  "/api/directories/directories", "/api/yelp/search", "/api/yelp/businesses", "/api/locations", "/api/dashboard",
-  "/api/social", "/api/seo/keywords", "/api/sitescan", "/api/sitescan/jobs/abc", "/api/press/outlets", "/api/press/overview",
+  "/api/directories/directories", "/api/yelp/search", "/api/yelp/businesses", "/api/dashboard",
+  "/api/seo/keywords", "/api/sitescan", "/api/sitescan/jobs/abc", "/api/press/outlets", "/api/press/overview",
   "/api/databases", "/api/databases/county/12", "/api/counties", "/api/permits/map", "/api/photos/business-search",
+  "/api/locations/search-google", "/api/locations/12/logo", "/api/locations/12/import-google", "/api/locations/12/analytics",
   "/api/media/geocode", "/api/gmb/review-response", "/api/ranking-grid/scans", "/api/competitors/scans", "/api/click-guard/domains",
-  "/api/contracts/create", "/api/contracts/user/list", "/api/reviews/list", "/api/review-templates", "/api/agency/clients",
-  "/api/social/native/upload/abc", "/api/social/native/instagram/callback", "/api/gbp/status", "/api/ads/status",
+  "/api/contracts/create", "/api/contracts/user/list", "/api/reviews/list", "/api/review-templates",
+  "/api/gbp/status", "/api/ads/status", "/api/socialx",
   "/api/property-records/3", "/api/research-reports/orders", "/api/beta-codes", "/api/admin/users",
   // Express routes ignore case and a trailing slash; so does the gate.
-  "/api/SEARCH/results", "/api/search/results/", "/api/Locations",
+  "/api/SEARCH/results", "/api/search/results/", "/api/Locations/search-google",
 ];
-// Paths a no-plan session keeps: signing in, buying, the account, help, public links.
+// Paths a no-plan session keeps: signing in, buying, the account, help, public links, and the self-gated
+// products (CRM, agency workspace, the ConstructHUB Social suite) and brand locations a social plan needs.
 const OPEN_PATHS = [
   "/api/entitlements", "/api/auth/me", "/api/auth/logout", "/api/auth/2fa/setup", "/api/Auth/Me", "/api/stripe/create-checkout",
   "/api/stripe/webhook", "/api/alacarte/me", "/api/call-assistant/billing/plans", "/api/billing/invoices", "/api/pricing/founding-offer",
-  "/api/crm/billing/subscription", "/api/crm/me", "/api/agency/me", "/api/agency/workspace", "/api/beta-codes/redeem",
+  "/api/crm/billing/subscription", "/api/crm/me", "/api/agency/me", "/api/agency/workspace", "/api/agency/clients", "/api/beta-codes/redeem",
   "/api/account/delete", "/api/account/ui-prefs", "/api/notifications", "/api/hub/chat", "/api/issues/report", "/api/ops/client-error",
   "/api/databases/counts", "/api/review/abc123/click", "/api/contracts/abc123", "/api/contracts/abc123/sign", "/api/public/estimates/x",
   "/api/jc/tok", "/api/sitescan/public/start", "/api/sitescan/shared/tok", "/api/course-catalog", "/api/master-class/lessons/1",
-  "/api/state-guides/FL", "/api/social/native/data-deletion/status", "/api/v1/me", "/api/click-guard/track",
+  "/api/state-guides/FL", "/api/v1/me", "/api/click-guard/track",
+  "/api/social", "/api/social/posts", "/api/social/billing/subscription", "/api/social/billing/portal", "/api/social/native/upload/abc",
+  "/api/social/native/instagram/callback", "/api/social/native/data-deletion/status", "/api/social/outstand/webhook",
+  "/api/locations", "/api/locations/12",
 ];
 
 describe("the decision", () => {
@@ -85,6 +93,14 @@ describe("the decision", () => {
   });
   it("an ended subscription is no access", () => {
     expect(ownPlatformAccess(noPlan({ subscriptionStatus: "canceled" }))).toBe(false);
+  });
+  it("a ConstructHUB Social plan, in force or paused, is not platform access", () => {
+    // The social subscription opens the social product's own paths (OPEN_WITHOUT_PLAN), never the platform tools.
+    const social = (s: unknown) => ({ ...noPlan(), social: s }) as PlatformAccessEntitlements;
+    expect(ownPlatformAccess(social({ plan: "starter", pausedPlan: null, status: "trialing" }))).toBe(false);
+    expect(ownPlatformAccess(social({ plan: "pro", pausedPlan: null, status: "active" }))).toBe(false);
+    expect(ownPlatformAccess(social({ plan: null, pausedPlan: "pro", status: "past_due" }))).toBe(false);
+    expect(hasPlatformAccess({ ent: social({ plan: "agency", pausedPlan: null, status: "active" }), crmActive: false, agencySeat: false })).toBe(false);
   });
 });
 
@@ -148,6 +164,22 @@ describe("the middleware", () => {
     // A seat whose owner's plan no longer includes the team is no access.
     mocks.seats.set(12, [99]);
     expect((await get("/api/search/results", 12)).status).toBe(402);
+  });
+  it("a social-only account, in force or paused, reaches the social product and brand paths but not the platform tools", async () => {
+    mocks.ent.set(20, { ...noPlan(), social: { plan: "pro", pausedPlan: null, status: "active" } });
+    mocks.ent.set(21, { ...noPlan(), social: { plan: null, pausedPlan: "pro", status: "past_due" } });
+    for (const u of [20, 21]) {
+      for (const p of ["/api/databases", "/api/counties", "/api/permits/map", "/api/search/results", "/api/locations/search-google"]) {
+        const r = await get(p, u);
+        expect(r.status, `${u} ${p}`).toBe(402);
+        expect((await r.json()).code).toBe("plan_required");
+      }
+      // The gate opens these; a paused plan is then refused by the social routes' own requireModule (this app
+      // stubs the handlers, so the pause itself is not what the 200s prove) — and can still reach Billing.
+      for (const p of ["/api/social", "/api/social/posts", "/api/social/billing/subscription", "/api/social/billing/portal", "/api/locations", "/api/notifications"]) {
+        expect((await get(p, u)).status, `${u} ${p}`).toBe(200);
+      }
+    }
   });
   it("leaves signed-out requests to the route, except the formerly public tools, which need a session", async () => {
     expect((await get("/api/search/results")).status).toBe(200);

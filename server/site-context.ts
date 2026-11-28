@@ -4,6 +4,7 @@
  * One app, one database, two faces:
  *   - marketing  — constructhub.us / constructhub.app (+ www)
  *   - portal     — portal.constructhub.us / portal.constructhub.app  ← the CRM
+ *   - social     — social.constructhub.us  ← ConstructHUB Social (public site + app, its own product)
  *
  * Both domains serve the same Express app and the same Postgres. Marketing
  * traffic on a non-primary domain is 301'd to the primary so Google sees one
@@ -39,6 +40,17 @@ export const CLIENT_PREFIX = (process.env.CLIENT_PREFIX || "client").toLowerCase
 
 export const CLIENT_HOSTS: string[] = SITE_DOMAINS.map((d) => `${CLIENT_PREFIX}.${d}`);
 
+/**
+ * Subdomain that serves ConstructHUB Social — the social media suite sold as its own product
+ * (docs/social-product/README.md). A public, indexable site with its own sign-in session.
+ */
+export const SOCIAL_PREFIX = (process.env.SOCIAL_PREFIX || "social").toLowerCase();
+
+export const SOCIAL_HOSTS: string[] = SITE_DOMAINS.map((d) => `${SOCIAL_PREFIX}.${d}`);
+
+/** The one social origin the others canonicalize to: the social host of the primary domain. */
+export const SOCIAL_HOST = `${SOCIAL_PREFIX}.${PRIMARY_DOMAIN}`;
+
 /** backlink.<domain> (and the retired backlinks.<domain> preview) open the admin Backlinks page on the main site. */
 export const BACKLINKS_HOSTS: string[] = SITE_DOMAINS.flatMap((d) => [`backlink.${d}`, `backlinks.${d}`]);
 export function isBacklinksHost(host: string): boolean {
@@ -51,6 +63,7 @@ const ALLOWED_HOSTS = new Set<string>([
   ...SITE_DOMAINS.map((d) => `www.${d}`),
   ...PORTAL_HOSTS,
   ...CLIENT_HOSTS,
+  ...SOCIAL_HOSTS,
 ]);
 
 export function normalizeHost(raw: unknown): string {
@@ -68,6 +81,27 @@ export function isPortalHost(host: string): boolean {
 
 export function isClientHost(host: string): boolean {
   return CLIENT_HOSTS.includes(normalizeHost(host));
+}
+
+/** Is this ConstructHUB Social's host? Takes a hostname or the request. */
+export function isSocialHost(hostOrReq: unknown): boolean {
+  const host = typeof hostOrReq === "string" ? normalizeHost(hostOrReq) : requestHost(hostOrReq);
+  return SOCIAL_HOSTS.includes(host);
+}
+
+/**
+ * ConstructHUB Social's origin. In production it is the social host the request is on, else SOCIAL_URL, else the
+ * social host of the caller's domain — never an unrecognised Host header. In dev it is the request origin.
+ */
+export function socialBaseUrl(req: any): string {
+  if (process.env.NODE_ENV !== "production" && !process.env.REPLIT_DEPLOYMENT) {
+    return siteBaseUrl(req);
+  }
+  const host = requestHost(req);
+  if (isSocialHost(host)) return `https://${host}`;
+  const env = envUrl("SOCIAL_URL");
+  if (env) return env;
+  return `https://${SOCIAL_PREFIX}.${siteDomainOf(host)}`;
 }
 
 /**
@@ -110,9 +144,10 @@ export function isKnownHost(host: string): boolean {
  *   PORTAL_URL — the CRM (invite/reset/estimate/invoice links, notify emails)
  *   CLIENT_URL — the homeowner client portal (magic links)
  *   APP_URL    — the marketing apex (last-resort fallback)
+ *   SOCIAL_URL — ConstructHUB Social (links back to the product from another host)
  * Unset = derive from the (allowlisted) Host header, exactly as before.
  */
-function envUrl(name: "PORTAL_URL" | "CLIENT_URL" | "APP_URL"): string {
+function envUrl(name: "PORTAL_URL" | "CLIENT_URL" | "APP_URL" | "SOCIAL_URL"): string {
   return (process.env[name] || "").trim().replace(/\/+$/, "");
 }
 
@@ -145,7 +180,7 @@ export function siteDomainOf(host: string): string {
  * (as `https://<host>/api/auth/google/callback`) in the Google Cloud Console.
  */
 export const OAUTH_HOSTS: string[] = (
-  process.env.OAUTH_HOSTS || [...SITE_DOMAINS, ...PORTAL_HOSTS].join(",")
+  process.env.OAUTH_HOSTS || [...SITE_DOMAINS, ...PORTAL_HOSTS, ...SOCIAL_HOSTS].join(",")
 )
   .split(",")
   .map((h) => h.trim().toLowerCase())

@@ -118,7 +118,7 @@ export function ToolShell({ config, brand, allToolsLabel = "All tools", allTools
   /** One line under the drawer's title. */
   allToolsNote?: string;
   /** The full list of the product's tools — the way back to everything else. Rendered in a drawer. */
-  allTools: (close: () => void) => ReactNode;
+  allTools?: (close: () => void) => ReactNode;
   /** On phones the product already has its own menu sheet: open that instead of the drawer. */
   onAllToolsPhone?: () => void;
   /** The app's own controls (notifications, settings, cart, theme), kept reachable in row 1. */
@@ -193,7 +193,8 @@ export function ToolShell({ config, brand, allToolsLabel = "All tools", allTools
         <header className="tool-top" data-testid="tool-top">
           <div className="tool-top__row">
             <span className="tool-top__brand">{brand}</span>
-            <button type="button" className="tool-top__all" onClick={openAll} aria-haspopup="dialog" aria-expanded={menu} data-testid="button-all-tools"><LayoutGrid aria-hidden="true" /> {allToolsLabel}</button>
+            {/* A product that is the whole app (ConstructHUB Social on its own host) has nothing else to open. */}
+            {allTools && <button type="button" className="tool-top__all" onClick={openAll} aria-haspopup="dialog" aria-expanded={menu} data-testid="button-all-tools"><LayoutGrid aria-hidden="true" /> {allToolsLabel}</button>}
             {/* Owner, 2026-10-12: "why are there the same buttons on the sidebar and top ribbon? … maybe the side is
                 enough". From 768px the icon rail is the menu and the bar names the tool; phones have no rail, so the
                 tools stay as the bar's tabs there. */}
@@ -255,7 +256,7 @@ export function ToolShell({ config, brand, allToolsLabel = "All tools", allTools
             {footer}
           </main>
         </div>
-        <Sheet open={menu} onOpenChange={setMenu}>
+        {allTools && <Sheet open={menu} onOpenChange={setMenu}>
           <SheetContent side="left" className="w-[min(22rem,92vw)] overflow-y-auto p-4" data-testid="all-tools">
             <SheetHeader className="mb-3 text-left">
               <SheetTitle>{allToolsLabel}</SheetTitle>
@@ -263,7 +264,7 @@ export function ToolShell({ config, brand, allToolsLabel = "All tools", allTools
             </SheetHeader>
             {allTools(() => setMenu(false))}
           </SheetContent>
-        </Sheet>
+        </Sheet>}
       </div>
     </HelpMountContext.Provider>
     </SlotContext.Provider>

@@ -9,6 +9,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useStat
 import type { HelpEntry } from "@shared/help/types";
 import { HELP_ROUTES } from "@shared/help/routes";
 import { helpKeyForRouteIn } from "@shared/help/route-match";
+import { suiteWords } from "@/lib/site";
 
 type Registry = typeof import("@shared/help/registry");
 let registry: Registry | undefined;
@@ -27,12 +28,29 @@ export function useHelpKeyForRoute(pathname: string): string | undefined {
   return useMemo(() => helpKeyForRouteIn(HELP_ROUTES, pathname), [pathname]);
 }
 
+/**
+ * The Social Media entries speak "brand" on ConstructHUB Social (lib/site.ts suiteWords — the one terms helper the
+ * suite shares); the registry text stays the main site's, so the same entry on the main site is byte-identical.
+ */
+function suiteEntry(key: string, entry: HelpEntry | undefined): HelpEntry | undefined {
+  if (!entry || !key.startsWith("social-media")) return entry;
+  return {
+    ...entry,
+    title: suiteWords(entry.title),
+    whatItIs: suiteWords(entry.whatItIs),
+    whatItDoes: suiteWords(entry.whatItDoes),
+    howToUse: entry.howToUse.map(suiteWords),
+    howItWorks: suiteWords(entry.howItWorks),
+    needs: entry.needs?.map(suiteWords),
+  };
+}
+
 /** The help entry for `key`: undefined until the registry has loaded (and for a key it does not have). */
 export function useHelpEntry(key: string): HelpEntry | undefined {
-  const [entry, setEntry] = useState<HelpEntry | undefined>(() => registry?.helpEntry(key));
+  const [entry, setEntry] = useState<HelpEntry | undefined>(() => suiteEntry(key, registry?.helpEntry(key)));
   useEffect(() => {
     let on = true;
-    loadHelpRegistry().then((m) => { if (on) setEntry(m.helpEntry(key)); });
+    loadHelpRegistry().then((m) => { if (on) setEntry(suiteEntry(key, m.helpEntry(key))); });
     return () => { on = false; };
   }, [key]);
   return entry;

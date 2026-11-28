@@ -29,15 +29,24 @@ import {
 } from "@shared/social";
 import { GuidesContent } from "@/pages/guides";
 import { useUrlParam } from "@/hooks/use-url-param";
+import { businessWord, isSocialSite } from "@/lib/site";
 import { SocialYoutube } from "@/components/social-youtube";
+import { YouTubePostPanel, youtubeProblem } from "@/components/social-youtube-post";
 import { SocialConnect } from "@/components/social-connect";
 import { SocialAccountStats, SocialPostInsights } from "@/components/social-insights";
+import { SocialLogs } from "@/components/social-logs";
+import { PostingSchedulePanel, QueueNextSlots } from "@/components/social-queue";
+import { SocialAnalytics, SocialNetworkPerformance } from "@/components/social-analytics";
+import { SocialInbox } from "@/components/social-inbox";
+import { SocialAccountsTable, SocialReconnectBanner } from "@/components/social-accounts";
 import { useLocation } from "wouter";
 import { ToolBarSlot } from "@/components/tool/shell";
 import { socialHref, socialViewOf, type SocialView } from "@/components/social-tool/nav";
 import { NetworkBadge, NetworkIcon, SocialWeek, networkName } from "@/components/social-week";
 import { XPreview } from "@/components/social-x";
 import { TikTokDeclaration, TikTokPanel } from "@/components/social-tiktok";
+import { TextActions, WriteForMe } from "@/components/social-writer";
+import { ImportPosts } from "@/components/social-import";
 
 // Google's rounded field shape for the native selects (the surface supplies the hairline colour).
 const selectClass = "h-10 w-full rounded-full border border-input bg-background px-4 text-sm";
@@ -50,8 +59,13 @@ const POST_STATE_LABELS: Record<string, string> = {
 const postStateLabel = (state: string) => POST_STATE_LABELS[state] ?? state;
 /** One entry per network for the platform filter: "x" and the legacy "twitter" are one network (the server matches both). */
 const PLATFORM_FILTERS = Object.keys(socialLimits).filter((p) => p !== "twitter");
-/** The sample posts shown while a business has none (SamplePreview rules: obviously made up, never stored or sent). */
-const SAMPLE_POSTS = [
+/** The sample posts shown while a business has none (SamplePreview rules: obviously made up, never stored or sent).
+ *  The social host samples a neutral trade — a customer there runs any kind of business; the main site keeps the roofer. */
+const SAMPLE_POSTS = isSocialSite() ? [
+  { id: "s1", platform: "facebook", state: "Scheduled", when: "Mon 9:00 AM", text: "Sample Coffee Co. just roasted a new batch of beans — bags are on the shelf this week." },
+  { id: "s2", platform: "gbp", state: "Scheduled", when: "Wed 10:00 AM", text: "Sample Coffee Co. is open Saturdays this spring. Order ahead online." },
+  { id: "s3", platform: "instagram", state: "Published", when: "Last Fri 4:30 PM", text: "Latte art of the week at 123 Example St." },
+] as const : [
   { id: "s1", platform: "facebook", state: "Scheduled", when: "Mon 9:00 AM", text: "Sample Roofing Co. finished a full roof replacement on Example St this week — call for a free estimate." },
   { id: "s2", platform: "gbp", state: "Scheduled", when: "Wed 10:00 AM", text: "Sample Roofing Co. is open Saturdays this spring. Book your inspection online." },
   { id: "s3", platform: "instagram", state: "Published", when: "Last Fri 4:30 PM", text: "Before and after: new siding at 123 Example St." },
@@ -64,10 +78,10 @@ const settingsMessages: Record<string, string> = {
   cadence: "Posts per period must be a whole number from 1 to 7.",
   blackoutStart: "Blackout start must be an hour from 0 to 23.",
   blackoutEnd: "Blackout end must be an hour from 0 to 23.",
-  aiDailyBudget: "Daily AI budget must be a whole number from 0 to 20.",
+  aiDailyBudget: "Daily writing help must be a whole number from 0 to 20.",
   timezone: "Enter a valid timezone, for example America/New_York.",
   mix: "Choose at least one content type.",
-  instructions: "Business instructions must be 4,000 characters or fewer.",
+  instructions: `${businessWord("one", true)} instructions must be 4,000 characters or fewer.`,
   examples: "Writing examples must be 4,000 characters or fewer.",
   destinations: "Choose valid accounts and pages (up to 20).",
 };
@@ -102,11 +116,12 @@ type Account = {
 /** Each view's title and line (the views: components/social-tool/nav.ts). */
 const VIEW_HEAD: Record<SocialView, [string, string]> = {
   overview: ["Overview", "This week, what is coming up, and how your accounts are doing."],
-  calendar: ["Calendar", "Every post by day. Times are in your browser's timezone."],
+  calendar: ["Calendar", "Every post by day, and the times your queued posts go out. The week is in your browser's timezone."],
   compose: ["New post", "Write once — every chosen account gets its own version."],
   posts: ["Posts", "Drafts, scheduled, published and failed posts, newest first."],
-  analytics: ["Analytics", "Followers, reach and engagement for each connected account, and your published posts."],
-  inbox: ["Inbox", "Comments on your published posts. Open Comments on a post to reply, hide or delete."],
+  logs: ["Logs", "Everything that happened to your posts and accounts, newest first."],
+  analytics: ["Analytics", "How your posts did: views, likes, comments and shares, by network and by post."],
+  inbox: ["Inbox", "Comments on your published posts. Pick a post to reply, hide or delete."],
   accounts: ["Accounts", "Connect your social accounts and choose where posts go."],
   auto: ["Auto mode", "Let ConstructHUB write posts for you on a schedule, as drafts or straight to your accounts."],
   guides: ["Guides", "Step-by-step help for Social Media."],
@@ -186,7 +201,7 @@ export default function SocialMediaPage() {
         title={VIEW_HEAD[view][0]}
         description={VIEW_HEAD[view][1]}
         flush
-        actions={<GooglePill href="/guides?topic=social" label="How it works" testId="link-how-it-works" />}
+        actions={<GooglePill href={isSocialSite() ? "/social-media/guides" : "/guides?topic=social"} label="How it works" testId="link-how-it-works" />}
       />
       {planRequired ? (
         // The plan doesn't include social publishing: the standard plan card, in the page, instead of
@@ -202,13 +217,15 @@ export default function SocialMediaPage() {
           {chosen ? <SocialWorkbench key={JSON.stringify([accountId, business])} view={view} accountId={accountId} businessId={business === "all" ? null : Number(business)} all={business === "all"} draftEdits={editsFor === accountId ? draftEdits : {}} onEditDraft={editDraft} /> : <>
             {/* The guides don't depend on a business: /guides lands here. */}
             {view === "guides" && <GuidesContent />}
-            {!business && !noBusinesses && view !== "guides" && <p className="text-sm g-text-2">Click Open on a business above. Add or import businesses in <a className="g-link" href="/locations">Locations</a>.</p>}
+            {!business && !noBusinesses && view !== "guides" && <p className="text-sm g-text-2">{isSocialSite() ? <>Click Open on a brand above. Add a brand in <a className="g-link" href="/brands">Brands</a>.</> : <>Click Open on a business above. Add or import businesses in <a className="g-link" href="/locations">Locations</a>.</>}</p>}
           </>}
         </>
       )}
       {/* The YouTube channel belongs to the account, not to one business: it is shown with the business's other
-          connection (inside the workbench) and here whenever no single business is open. */}
-      {view === "accounts" && !(chosen && business !== "all") && <SocialYoutube />}
+          connection (inside the workbench) and here whenever no single business is open. Main site only — on the
+          social host YouTube is a normal native network (components/social-connect.tsx), so this panel would
+          offer the same channel twice. */}
+      {view === "accounts" && !isSocialSite() && !(chosen && business !== "all") && <SocialYoutube />}
     </AppPage>
   );
 }
@@ -229,7 +246,10 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
   const [sourceOffset, setSourceOffset] = useState(0), [sourceSearch, setSourceSearch] = useState("");
   const [mediaOffset, setMediaOffset] = useState(0), [mediaSearch, setMediaSearch] = useState("");
   const scope = businessId ? `businessId=${businessId}` : "";
-  const qs = new URLSearchParams({ offset: String(offset), search: postSearch, state: postState, platform: postPlatform, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(businessId ? { businessId: String(businessId) } : {}), ...(calendarDate ? { day: calendarDate } : {}) });
+  // ?post=<id>: one post, where a Logs line's "Open post" lands (Posts view only).
+  const [postParam, setPostParam] = useUrlParam("post");
+  const onePost = view === "posts" && postParam && /^[0-9a-f-]{36}$/i.test(postParam) ? postParam : "";
+  const qs = new URLSearchParams({ offset: String(offset), search: postSearch, state: postState, platform: postPlatform, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(businessId ? { businessId: String(businessId) } : {}), ...(calendarDate ? { day: calendarDate } : {}), ...(onePost ? { post: onePost } : {}) });
   const { data, error, isLoading, dataUpdatedAt, refetch } = useQuery<any>({ queryKey: ["/api/social", accountId, businessId, all, qs.toString()], refetchInterval: 15000, queryFn: async () => (await apiRequest("GET", `/api/social${all ? "/calendar" : ""}?${qs}`)).json() });
   // Prune the bulk selection against post state on every refetch (mirrors the draftEdits release
   // effect on the row): once a post leaves draft/queued its checkbox vanishes, so keeping it selected
@@ -278,9 +298,9 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
   const businessSummary = [...businessCounts.entries()].map(([name, n]) => `${name} (${n})`).join(", ");
   // Which section the view shows; the all-clients view has only the calendar and the posts.
   const [, navigate] = useLocation();
-  const VIEW_TAB: Record<SocialView, string> = { overview: "overview", calendar: "calendar", compose: "compose", posts: "queue", analytics: "queue", inbox: "queue", accounts: "accounts", auto: "auto", guides: "guides" };
-  // All clients: the calendar, posts, inbox and analytics lists and the guides cover every business; the rest need one.
-  const tab = all ? (view === "calendar" ? "calendar" : view === "guides" ? "guides" : ["posts", "inbox", "analytics"].includes(view) ? "queue" : "one-business") : VIEW_TAB[view];
+  const VIEW_TAB: Record<SocialView, string> = { overview: "overview", calendar: "calendar", compose: "compose", posts: "queue", logs: "logs", analytics: "analytics", inbox: "inbox", accounts: "accounts", auto: "auto", guides: "guides" };
+  // All clients: the calendar, posts, logs, inbox and analytics lists and the guides cover every business; the rest need one.
+  const tab = all ? (view === "calendar" ? "calendar" : view === "guides" ? "guides" : view === "logs" ? "logs" : view === "posts" ? "queue" : view === "inbox" || view === "analytics" ? view : "one-business") : VIEW_TAB[view];
   const setTab = (v: string) => navigate(socialHref(v === "queue" ? "posts" : (v as SocialView), all ? "all" : String(businessId)));
   // Posts: the menu's All / Drafts / Scheduled / Published / Failed is ?state=; Inbox and Analytics list published posts.
   const [stateParam] = useUrlParam("state");
@@ -290,7 +310,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
     if (want !== null) { setPostState(want); setOffset(0); }
   }, [view, stateParam]);
   const queueTop = useRef<HTMLElement>(null);
-  const queuePosts = latestPostsFirst(data?.posts || [], offset === 0 && !postSearch && !postState && !postPlatform && !calendarDate ? latestPosts : []);
+  const queuePosts = latestPostsFirst(data?.posts || [], offset === 0 && !postSearch && !postState && !postPlatform && !calendarDate && !onePost ? latestPosts : []);
   useEffect(() => {
     if (tab === "queue") queueTop.current?.scrollIntoView({ block: "start" });
   }, [tab, isLoading]);
@@ -332,6 +352,8 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
   // failed the checkbox stays offered and the server's own refusal is shown.
   const entitlements = useQuery<EntitlementsInfo>({ queryKey: ["/api/entitlements"] });
   const gbpPlanBlocked = !!entitlements.data && entitlements.data.modules?.autoPosts !== true;
+  // Writing help in the composer is the same module; while /api/entitlements is loading it stays offered (the server refuses with its own words).
+  const canWrite = !gbpPlanBlocked;
   const [gbpChecked, setGbpOn] = useState(false), [gbpPhotoId, setGbpPhotoId] = useState("");
   const gbpOn = gbpChecked && !gbpPlanBlocked;
   const [gbpRequestKey, setGbpRequestKey] = useState(() => crypto.randomUUID());
@@ -409,7 +431,10 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
   // TikTok's own rules (who can view, disclosure, the creator's limits) stop Post / Schedule; a draft can wait for them.
   const tiktokShown = destinations.filter((d) => d.platform === "tiktok" && accounts.some((a) => a.id === d.accountId));
   const tiktokBlocker = tiktokShown.map((d) => tiktokProblems[d.accountId] ?? "TikTok: loading your account details…").find(Boolean) ?? "";
-  const postBlocker = draftBlocker || tiktokBlocker;
+  // YouTube through ConstructHUB's own sign-in: one video, a title, and the uploader's two answers (a draft can wait for them).
+  const youtubeBlocker = data?.provider === "native" && !badMedia.length
+    ? liveDestinations.filter((d) => d.platform === "youtube").map((d) => youtubeProblem(d, urls())).find(Boolean) ?? "" : "";
+  const postBlocker = draftBlocker || tiktokBlocker || youtubeBlocker;
   // The Google posts queue holds approved posts only: a draft needs a social account to live in.
   const draftOnlyBlocker = draftBlocker || (!socialChosen ? "Google Business Profile has no drafts here — use Post now or Schedule post." : "");
   function choose(a: Account, checked: boolean) {
@@ -440,6 +465,39 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
     setDestinations((ds) =>
       ds.map((d) => (d.accountId === id ? { ...d, ...patch } : d)),
     );
+  }
+  // "Duplicate" (any post, any state): its text, media, destinations and per-network wording open in the composer
+  // as a new draft; saving or posting from there makes the new post. A composition already in progress for that
+  // business is only replaced after a yes, and one still awaiting confirmation is never replaced.
+  type DuplicateSource = { text: string; tweaks: Record<string, string>; destinations: Destination[]; mediaUrls: string[] };
+  const [pendingDuplicate, setPendingDuplicate] = useState<{ source: DuplicateSource; business: string } | null>(null);
+  function openDuplicate(source: DuplicateSource, business: string) {
+    const draft = { text: source.text, tweaks: source.tweaks, destinations: withoutLegacyTikTok(source.destinations), mediaText: source.mediaUrls.join("\n"), schedule: "" };
+    setPendingDuplicate(null);
+    if (business === businessKey) {
+      restoredRef.current = true;
+      setText(draft.text); setTweaks(draft.tweaks); setDestinations(draft.destinations); setMediaText(draft.mediaText); setSchedule("");
+    } else saveComposerDraft(accountId, business, draft);
+    toast({ title: "Copied into New post", description: "Edit it, then save it as a draft, schedule it or post it." });
+    navigate(socialHref("compose", business));
+  }
+  async function duplicate(p: any) {
+    if (!p.business_id) { toast({ title: "Can’t duplicate this post", description: `It isn’t assigned to a ${businessWord()}, and posts are written for one ${businessWord()}.`, variant: "destructive" }); return; }
+    const business = String(p.business_id);
+    const inProgress = business === businessKey ? { text, submission } : loadComposerDraft(accountId, business);
+    if (inProgress?.submission) { toast({ title: "Finish the post in New post first", description: "A submission there is still awaiting confirmation. Retry it, then duplicate.", variant: "destructive" }); return; }
+    try {
+      const source: DuplicateSource = await mutation.mutateAsync({ path: `/posts/${p.id}/duplicate?businessId=${p.business_id}`, success: false });
+      if (inProgress?.text?.trim()) setPendingDuplicate({ source, business });
+      else openDuplicate(source, business);
+    } catch { /* the mutation already said why */ }
+  }
+  async function retryAllFailed() {
+    try {
+      const { results } = await mutation.mutateAsync({ path: "/posts/retry-failed", success: false });
+      const ok = results.filter((r: any) => r.ok).length;
+      toast({ title: !results.length ? "No failed posts to retry" : ok === results.length ? `${ok} failed post${ok === 1 ? "" : "s"} queued again` : `${ok} of ${results.length} failed posts queued again` });
+    } catch { /* the mutation already said why */ }
   }
   /** The Google copy of the post, as the Posts page queues it (server/gbp/content.ts enqueue): one standard post for
    *  this location, the Media Library photo if one was picked, first publish at the schedule time or now. */
@@ -533,6 +591,47 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
       submittingRef.current = false;
     }
   }
+  // "Add to queue": the post takes the next free time of the business's posting schedule (Calendar → Posting schedule;
+  // server/social/queue.ts). The request id is kept while the composition is unchanged, so pressing again after a lost
+  // answer returns the same queued posts instead of taking a second time. Google's copy follows at the same time.
+  const queueRequest = useRef({ sig: "", id: "" });
+  const [queueProblem, setQueueProblem] = useState("");
+  async function addToQueue() {
+    if (submittingRef.current || accountId === null || error || !businessId || !liveDestinations.length || setupProblem) return;
+    submittingRef.current = true;
+    setQueueProblem("");
+    try {
+      const content = { text, tweaks, destinations: liveDestinations, mediaUrls: urls() };
+      const sig = JSON.stringify(content);
+      if (queueRequest.current.sig !== sig) queueRequest.current = { sig, id: crypto.randomUUID() };
+      const result = await mutation.mutateAsync({ path: "/queue/add", success: false, body: { requestId: queueRequest.current.id, ...content } });
+      let gbpQueued = false;
+      if (gbpOn && gbpLinked && result.scheduledTime) {
+        try { await (await apiRequest("POST", `/api/gbp/content/${businessId}/queue`, gbpQueueBody(result.scheduledTime))).json(); gbpQueued = true; }
+        catch (e) { toast({ title: "Queued for social, but not for Google", description: `${apiErrorMessage(e)} Schedule the Google post yourself for the same time.`, variant: "destructive" }); }
+      }
+      queueRequest.current = { sig: "", id: "" };
+      setGbpRequestKey(crypto.randomUUID()); setGbpOn(false); setGbpPhotoId("");
+      saveComposerDraft(accountId, businessKey, { text: "", tweaks: {}, mediaText: "", schedule: "", destinations: [] });
+      restoredRef.current = false;
+      setText(""); setTweaks({}); setMediaText(""); setSchedule("");
+      setDestinations(withoutLegacyTikTok(data?.defaults || []));
+      const count = content.destinations.length + (gbpQueued ? 1 : 0);
+      toast({
+        title: "Added to the queue",
+        description: `Goes out ${new Date(result.scheduledTime).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · ${count} destination${count === 1 ? "" : "s"}. Move it in Calendar if you want another time.`,
+      });
+      setLatestPosts(result.posts || []);
+      setOffset(0); setPostSearch(""); setPostState(""); setPostPlatform(""); setCalendarDate("");
+      setTab("queue");
+    } catch (e) {
+      // No posting schedule, or no free time in it: said next to the button, with the way to fix it.
+      if (e instanceof Error && /^409:/.test(e.message) && /posting schedule/i.test(e.message)) setQueueProblem(apiErrorMessage(e));
+    } finally {
+      submittingRef.current = false;
+    }
+  }
+  const queueBlocker = postBlocker || (!socialChosen ? "The queue is for social accounts: choose at least one above." : schedule ? "You set a time above. Clear it to use the queue, or choose Schedule post." : "");
   async function attachLibraryPhoto(url: string) {
     setUploading(true);
     try {
@@ -577,7 +676,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
   // Nothing loaded (e.g. a stale or foreign ?business=): say why instead of an empty workbench.
   if (error && !data) return (
     <Notice tone="danger" testId="alert-social-load" action={<GooglePill size="sm" label="Retry" onClick={() => void refreshSocial()} />}>
-      Could not load Social Media: {apiErrorMessage(error)}. Choose another business above, or refresh the page.
+      Could not load Social Media: {apiErrorMessage(error)}. Choose another {businessWord()} above, or refresh the page.
     </Notice>
   );
   if (isLoading && !data) return (
@@ -592,7 +691,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
     <div className="space-y-5 sm:space-y-6">
       {!all && (
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="g-header__title">{data?.business?.business_name || "Business workspace"}</h2>
+          <h2 className="g-header__title">{data?.business?.business_name || `${businessWord("one", true)} workspace`}</h2>
           {isLoading && <span className="text-sm g-text-2">Loading…</span>}
         </div>
       )}
@@ -614,14 +713,26 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
         </div>
       )}
 
+      {!all && tab === "overview" && <SocialReconnectBanner businessId={businessId} business={String(businessId)} />}
       {!all && tab === "overview" && <SocialOverview business={String(businessId)} businessId={businessId} accounts={accounts} />}
       {!all && tab === "overview" && <SocialWeek businessId={businessId} all={false} business={String(businessId)} />}
+      {/* Overview: the last 7 days by network (components/social-analytics.tsx) and the next free posting times (components/social-queue.tsx). */}
+      {!all && tab === "overview" && businessId && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <SocialNetworkPerformance businessId={businessId} business={String(businessId)} />
+          <QueueNextSlots businessId={businessId} business={String(businessId)} />
+        </div>
+      )}
       {tab === "one-business" && (
-        <Notice tone="info" title="Choose one business" testId="notice-social-one-business" action={<OpenOneBusiness view={view} />}>
-          {view === "compose" ? "Posts are written for one business at a time." : view === "auto" ? "Auto mode is set for each business." : view === "accounts" ? "Accounts are connected for each business." : "This view is for one business at a time."} Pick it in the Business menu above.
+        <Notice tone="info" title={`Choose one ${businessWord()}`} testId="notice-social-one-business" action={<OpenOneBusiness view={view} />}>
+          {view === "compose" ? `Posts are written for one ${businessWord()} at a time.` : view === "auto" ? `Auto mode is set for each ${businessWord()}.` : view === "accounts" ? `Accounts are connected for each ${businessWord()}.` : `This view is for one ${businessWord()} at a time.`} Pick it in the {businessWord("one", true)} menu above.
         </Notice>
       )}
       {tab === "calendar" && <SocialWeek full businessId={businessId} all={all} business={all ? "all" : String(businessId)} />}
+      {tab === "calendar" && !all && businessId && <PostingSchedulePanel businessId={businessId} platforms={Array.from(new Set(accounts.map((a) => (a.platform === "twitter" ? "x" : a.platform))))} />}
+      {tab === "analytics" && <SocialAnalytics businessId={businessId} business={all ? "all" : String(businessId)} all={all} />}
+      {tab === "analytics" && <p className="text-sm g-text-2">Every published post&rsquo;s own numbers, and deleting a post from its network, are under <Link className="g-link" href={socialHref("posts", all ? "all" : String(businessId), { state: "published" })}>Posts → Published</Link>.</p>}
+      {tab === "inbox" && <SocialInbox businessId={businessId} business={all ? "all" : String(businessId)} all={all} accounts={all ? [] : accounts} />}
       {!all && tab === "accounts" && data?.native && (
         <SocialConnect via="native" blueskyAuth={data.native.blueskyAuth} businessId={businessId} networks={data.native.networks} accounts={data?.provider === "native" ? accounts : []} connected={data?.provider === "native" && !!data?.connected} />
       )}
@@ -630,13 +741,20 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
         <SocialConnect businessId={businessId} networks={data.outstand.networks} accounts={data?.provider === "outstand" ? accounts : []} connected={data?.provider === "outstand" && !!data?.connected} />
       )}
 
+      {/* Each connected account's health, with Reconnect / Refresh / Disconnect this account (components/social-accounts.tsx). */}
+      {!all && tab === "accounts" && !!data?.connected && (data?.native || data?.outstand) && (
+        <SocialAccountsTable businessId={businessId} networks={(data.provider === "native" ? data.native?.networks : data.outstand?.networks) ?? []} />
+      )}
+
       {!all && tab === "accounts" && data && !data.outstand && !data.native && (
         <Notice tone="info" title="Social accounts" testId="notice-social-unavailable">
           Connecting social accounts through ConstructHUB isn&rsquo;t switched on for this account yet.
         </Notice>
       )}
 
-      {!all && tab === "accounts" && <SocialYoutube businessId={businessId} />}
+      {/* The old per-channel YouTube upload panel: main site only (on the social host YouTube connects as a
+          native network like the others, so this panel would offer the same channel twice). */}
+      {!all && tab === "accounts" && !isSocialSite() && <SocialYoutube businessId={businessId} />}
 
       {!all && tab === "accounts" && businessId && <MappingEditor businessId={businessId} defaults={data?.defaults || []} />}
 
@@ -660,14 +778,14 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
               ) : (
                 !accounts.length && (
                   <p className="text-sm text-muted-foreground">
-                    No social accounts are available for this business.
+                    No social accounts are available for this {businessWord()}.
                     Connect accounts through ConstructHUB under Accounts, then add them
-                    under Map accounts and pages to this business.
+                    under Map accounts and pages to this {businessWord()}.
                   </p>
                 )
               )}
               {/* Google Business Profile: the same post to the linked Google listing, through the Google posts queue. */}
-              {!all && (
+              {!all && !isSocialSite() && (
                 <div className="space-y-3 rounded-lg border p-3" data-testid="composer-gbp" data-linked={gbpLinked ? "true" : "false"}>
                   {gbpLinked && gbpPlanBlocked ? (
                     <p className="flex flex-wrap items-center gap-2 text-sm" data-testid="text-gbp-needs-plan">
@@ -768,7 +886,10 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                             }
                           />
                         )}
-                        {a.platform === "youtube" && (
+                        {a.platform === "youtube" && data?.provider === "native" && (
+                          <YouTubePostPanel accountId={a.id} d={d} onChange={(patch) => patchDestination(a.id, patch)} />
+                        )}
+                        {a.platform === "youtube" && data?.provider !== "native" && (
                           <label className="block space-y-1.5">
                             <span className="text-sm font-medium">Video privacy</span>
                             <select
@@ -804,6 +925,12 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                 );
               })}
             </fieldset>
+            {/* Writing help (components/social-writer.tsx): fills the text below; what is already typed is never replaced without asking. */}
+            <WriteForMe businessId={businessId} enabled={canWrite} destinations={liveDestinations} hasText={!!text.trim() || Object.values(tweaks).some((t) => t.trim())}
+              mediaUrls={urls()} disabled={!!submission || mutation.isPending} draftsHref={socialHref("posts", String(businessId), { state: "draft" })}
+              onFill={(next, nextTweaks) => { setText(next); setTweaks(nextTweaks); }}
+              onAddMedia={(url) => setMediaText((v) => (v.split("\n").map((u) => u.trim()).includes(url) ? v : [v.trim(), url].filter(Boolean).join("\n")))} />
+            <div className="space-y-2">
             <label className="block space-y-2">
               <span className="text-sm font-medium">Post text</span>
               <Textarea
@@ -811,11 +938,14 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                 rows={5}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                placeholder="Share an update from your business…"
+                placeholder={`Share an update from your ${businessWord()}…`}
               />
             </label>
+            <TextActions businessId={businessId} enabled={canWrite} text={text} onText={setText} />
+            </div>
             {[...new Set([...destinations.map((d) => d.platform), ...(gbpOn && gbpLinked ? ["gbp"] : [])])].map((p) => (
-              <label className="block space-y-1" key={p}>
+              <div className="space-y-1.5" key={p}>
+              <label className="block space-y-1">
                 <span className="flex items-center gap-1.5 text-sm">
                   <NetworkIcon platform={p} /> {p === "gbp" ? "Google Business Profile" : networkName(p)} text tweak · {p === "gbp" ? `${[...(tweaks[p] ?? text)].length}/1500 characters` : characterCount(p, tweaks[p] ?? text)}
                 </span>
@@ -828,6 +958,8 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                 />
                 {p === "x" && <XPreview text={tweaks[p] ?? text} />}
               </label>
+              <TextActions businessId={businessId} enabled={canWrite} platform={p === "gbp" ? undefined : p} text={tweaks[p] ?? text} onText={(next) => setTweaks((old) => ({ ...old, [p]: next }))} />
+              </div>
             ))}
             <label className="block space-y-2">
               <span className="text-sm font-medium">Public media URLs (one per line, up to 10)</span>
@@ -840,12 +972,12 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
             </label>
             <div className="g-search sm:max-w-md" role="search">
               <Search aria-hidden="true" />
-              <input type="search" aria-label="Search business photos" value={mediaSearch} onChange={e => { setMediaSearch(e.target.value); setMediaOffset(0); }} placeholder="Search synced business photos" />
+              <input type="search" aria-label={`Search ${businessWord()} photos`} value={mediaSearch} onChange={e => { setMediaSearch(e.target.value); setMediaOffset(0); }} placeholder={`Search synced ${businessWord()} photos`} />
             </div>
             <Pager offset={mediaOffset} setOffset={setMediaOffset} more={media.length === 25} label="photos" />
             {mediaQuery.isError && (
               <Notice tone="danger" testId="alert-social-media" action={<GooglePill size="sm" label="Retry" onClick={() => void mediaQuery.refetch()} />}>
-                Could not load your synced business photos: {apiErrorMessage(mediaQuery.error)}
+                Could not load your synced {businessWord()} photos: {apiErrorMessage(mediaQuery.error)}
               </Notice>
             )}
             <div className="grid gap-3 sm:grid-cols-2">
@@ -870,7 +1002,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                     }}
                   >
                     <option value="">
-                      {mediaQuery.isError ? "Photos unavailable" : media.length ? "Attach a saved photo" : mediaSearch ? "No synced photo matches" : "No synced business photos yet"}
+                      {mediaQuery.isError ? "Photos unavailable" : media.length ? "Attach a saved photo" : mediaSearch ? "No synced photo matches" : `No synced ${businessWord()} photos yet`}
                     </option>
                     {media.map((p) => (
                       <option key={p.id} value={p.url}>
@@ -880,7 +1012,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                   </select>
                 )}
                 {!mediaQuery.isLoading && !mediaQuery.isError && !media.length && !mediaSearch && (
-                  <span className="block text-xs text-muted-foreground">Photos sync from the business's linked Google profile; upload below or paste a public link instead.</span>
+                  <span className="block text-xs text-muted-foreground">{`Photos sync from the ${businessWord()}’s linked Google profile; upload below or paste a public link instead.`}</span>
                 )}
               </label>
               <label className="block space-y-1.5">
@@ -922,6 +1054,16 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                 onClick={() => void submit(false)}
                 label={schedule ? "Schedule post" : "Post now"}
               />
+              {/* The next free time of the posting schedule (Calendar → Posting schedule), without picking one here. */}
+              {!all && (
+                <GooglePill
+                  testId="button-add-to-queue"
+                  disabled={!!queueBlocker || mutation.isPending}
+                  title={queueBlocker || "Send this post at the next free time in your posting schedule"}
+                  onClick={() => void addToQueue()}
+                  label="Add to queue"
+                />
+              )}
               <GooglePill
                 disabled={!!draftOnlyBlocker || mutation.isPending}
                 title={draftOnlyBlocker || undefined}
@@ -931,6 +1073,11 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
               {postBlocker && !setupProblem && (
                 <span className="text-sm g-text-2 break-all">
                   {postBlocker}
+                </span>
+              )}
+              {queueProblem && !postBlocker && (
+                <span className="basis-full text-sm text-destructive" role="alert" data-testid="text-queue-problem">
+                  {queueProblem} <Link className="g-link" href={socialHref("calendar", String(businessId))} data-testid="link-queue-set-schedule">Open the posting schedule</Link>
                 </span>
               )}
             </div>
@@ -969,16 +1116,21 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                 </label>
               </>}
             />
+            {onePost && (
+              <Notice tone="info" testId="notice-social-one-post" action={<GooglePill size="sm" label="Show all posts" onClick={() => setPostParam(null)} />}>
+                Showing the one post you opened from Logs.
+              </Notice>
+            )}
             {!error && !queuePosts.length && (
               <p className="text-sm text-muted-foreground" data-testid="text-social-posts-empty">
-                {postSearch || (postState && !publishedView) || postPlatform || calendarDate
+                {onePost ? "That post is no longer in the list (it may have been deleted)." : postSearch || (postState && !publishedView) || postPlatform || calendarDate
                   ? "No posts match your search or filters."
                   : view === "inbox" ? "No published posts yet, so there are no comments to answer. Comments on your published posts show up here."
                   : view === "analytics" ? "No published posts yet. Once a post is published, it shows here next to your accounts’ reach and engagement."
-                  : "No posts yet. Compose your first update or generate an AI draft."}
+                  : "No posts yet. Compose your first update, or let ConstructHUB write a draft for you."}
               </p>
             )}
-            {showSample({ isLoading, isError: !!error, total: queuePosts.length, filtered: !!(postSearch || postState || postPlatform || calendarDate), page: offset }) && (
+            {showSample({ isLoading, isError: !!error, total: queuePosts.length, filtered: !!(postSearch || postState || postPlatform || calendarDate || onePost), page: offset }) && (
               <SamplePreview what="what your posts list looks like" testId="sample-social-posts"
                 cta={!all && <GooglePill size="sm" variant="solid" href={socialHref("compose", String(businessId))} label="Write a post" />}>
                 <GoogleList>
@@ -993,10 +1145,15 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
             {/* Approve / cancel act on drafts and scheduled posts; Analytics and Inbox list published posts only. */}
             {!publishedView && <>
             <div className="flex flex-wrap gap-2">
+              {!all && view === "posts" && <ImportPosts businessId={businessId} destinations={withoutLegacyTikTok(data?.defaults || [])} accounts={accounts} disabled={!!setupProblem} onDone={() => void refetch()} />}
               <GooglePill size="sm" onClick={() => setSelected((old) => ({ ...old, ...Object.fromEntries(queuePosts.filter((p: any) => ["draft", "queued"].includes(p.state)).map((p: any) => [p.id, p.business_name || "Legacy / unassigned"])) }))} label="Select this page of posts" />
               <GooglePill size="sm" disabled={!selectedPosts.length} onClick={() => { setSelected({}); setBulkFailed([]); }} label="Clear selection" testId="button-clear-selection" />
               <GooglePill size="sm" disabled={!selectedPosts.length || selectedPosts.length > 100 || mutation.isPending || selectedDirty > 0} onClick={() => mutation.mutate({ path: "/posts/bulk-action", body: { ids: selectedPosts, action: "approve" }, success: "Selected drafts approved" })} label="Approve selected drafts" />
               <GooglePill size="sm" disabled={!selectedPosts.length || selectedPosts.length > 100 || mutation.isPending} onClick={() => setConfirmBulkCancel(true)} label="Cancel selected posts" />
+              {/* Failed posts go back in the queue together, up to 100 (never the unconfirmed ones: those are confirmed one by one). */}
+              {!all && (postState === "failed" || queuePosts.some((p: any) => p.state === "failed")) && (
+                <GooglePill size="sm" disabled={mutation.isPending} onClick={() => void retryAllFailed()} label="Retry all failed" testId="button-retry-all-failed" />
+              )}
             </div>
             <p className="text-xs text-muted-foreground">{selectedPosts.length} selected (up to 100 per action). Approve publishes each saved draft as written.</p>
             {selectedDirty > 0 && (
@@ -1021,22 +1178,49 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                   pending={mutation.isPending}
                   draft={draftEdits[p.id]}
                   onEdit={(value) => onEditDraft(p.id, value)}
-                  action={(action, text) =>
+                  action={(action, text, confirmDuplicate) =>
                     mutation.mutate({
                       path: `/posts/${p.id}/action${p.business_id ? `?businessId=${p.business_id}` : "?"}`,
-                      success: action === "approve" ? "Draft approved and queued" : action === "save" ? "Draft saved" : "Post cancelled",
-                      body: { action, ...(text ? { text } : {}) },
+                      success: action === "approve" ? "Draft approved and queued" : action === "save" ? "Draft saved" : action === "retry" ? "Post queued again" : action === "to_draft" ? "Moved to drafts" : "Post cancelled",
+                      body: { action, ...(text ? { text } : {}), ...(confirmDuplicate ? { confirmDuplicate: true } : {}) },
                     })
                   }
+                  /* Retry / Move to drafts / Duplicate / Delete belong to the Posts list; Analytics and Inbox only read published posts. */
+                  more={publishedView ? undefined : {
+                    duplicate: () => void duplicate(p),
+                    remove: () => {
+                      onEditDraft(p.id, undefined);
+                      mutation.mutate(
+                        { path: `/posts/${p.id}${p.business_id ? `?businessId=${p.business_id}` : "?"}`, method: "DELETE", success: "Post deleted" },
+                        // latestPostsFirst keeps a freshly-made post from the local list until the server list
+                        // catches up; once the deletion lands the server list will never carry it again.
+                        { onSuccess: () => setLatestPosts((ls) => ls.filter((x) => x.id !== p.id)) },
+                      );
+                    },
+                  }}
                 />
               ))}
             </GoogleList>}
+            <AlertDialog open={!!pendingDuplicate} onOpenChange={(open) => { if (!open) setPendingDuplicate(null); }}>
+              <AlertDialogContent data-testid="dialog-duplicate-replace">
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Replace the post you are writing?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    New post already has text in it for this {businessWord()}. Duplicating replaces that text, its media and its chosen accounts with a copy of this post.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Keep what I wrote</AlertDialogCancel>
+                  <AlertDialogAction onClick={() => { if (pendingDuplicate) openDuplicate(pendingDuplicate.source, pendingDuplicate.business); }} data-testid="button-duplicate-replace-confirm">Replace with the copy</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
             <AlertDialog open={confirmBulkCancel} onOpenChange={setConfirmBulkCancel}>
               <AlertDialogContent data-testid="dialog-bulk-cancel-posts">
                 <AlertDialogHeader>
                   <AlertDialogTitle>Cancel {selectedPosts.length} selected posts?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    This cancels drafts and queued posts across {businessCounts.size} {businessCounts.size === 1 ? "business" : "businesses"}: {businessSummary}.
+                    This cancels drafts and queued posts across {businessCounts.size} {businessWord(businessCounts.size === 1 ? "one" : "many")}: {businessSummary}.
                     Queued posts won&rsquo;t be published and drafts leave the queue. Anything already submitted to a platform can&rsquo;t be cancelled and stays as it is, with its error shown below. This can&rsquo;t be undone.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
@@ -1055,7 +1239,7 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
           <section>
             <GoogleSectionHeader
               title="Auto mode"
-              description="AI output is labelled as a draft until approved. Fully automatic mode is your explicit permission to publish generated posts to the saved destinations."
+              description="Posts written for you stay drafts until you approve them. Fully automatic mode is your explicit permission to publish them to the saved destinations."
             />
             <div className="space-y-4">
               <label className="flex items-center gap-2 text-sm">
@@ -1156,12 +1340,12 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                 </div>
               </fieldset>
               <label className="block space-y-1.5">
-                <span className="text-sm font-medium">Business instructions</span>
+                <span className="text-sm font-medium">{businessWord("one", true)} instructions</span>
                 <Textarea
-                  aria-label="Business instructions"
+                  aria-label={`${businessWord("one", true)} instructions`}
                   value={current.instructions}
                   onChange={(e) => update("instructions", e.target.value)}
-                  placeholder="Tone, topics and factual business context"
+                  placeholder={`Tone, topics and factual ${businessWord()} context`}
                 />
               </label>
               <label className="block space-y-1.5">
@@ -1209,9 +1393,9 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
                 </label>
               </div>
               <label className="block space-y-1.5 sm:max-w-xs">
-                <span className="text-sm font-medium">Daily AI generation budget (0–20 requests, resets at UTC midnight)</span>
+                <span className="text-sm font-medium">Daily writing help (0–20 uses, resets at UTC midnight)</span>
                 <Input
-                  aria-label="Daily AI budget"
+                  aria-label="Daily writing help"
                   type="number"
                   min={0}
                   max={20}
@@ -1415,6 +1599,8 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
         </>
       )}
 
+      {tab === "logs" && <SocialLogs businessId={businessId} all={all} />}
+
       {tab === "guides" && <GuidesContent />}
     </div>
   );
@@ -1426,6 +1612,7 @@ function PostRow({
   onSelect,
   pending,
   action,
+  more,
   draft,
   onEdit,
 }: {
@@ -1433,7 +1620,9 @@ function PostRow({
   selected: boolean;
   onSelect: (checked: boolean) => void;
   pending: boolean;
-  action: (a: "approve" | "cancel" | "save", text?: string) => void;
+  action: (a: "approve" | "cancel" | "save" | "retry" | "to_draft", text?: string, confirmDuplicate?: boolean) => void;
+  /** Duplicate and Delete (with Retry and Move to drafts) — the Posts list only. */
+  more?: { duplicate: () => void; remove: () => void };
   /** The draft's text edited but not saved yet, hoisted above the row so it survives unmounting. */
   draft?: string;
   onEdit: (value: string | undefined) => void;
@@ -1449,6 +1638,9 @@ function PostRow({
     if (draft !== undefined && (p.state !== "draft" || draft === saved)) onEdit(undefined);
   }, [draft, saved, p.state, onEdit]);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  // Sending an unconfirmed post again (it may already be live) and deleting a post both ask first.
+  const [confirm, setConfirm] = useState<"retry" | "to_draft" | "delete" | null>(null);
+  const platformName = networkName(p.payload.post.content.platform);
   const when = new Date(p.scheduled_at || p.created_at || p.due_at);
   return (
     <article className="g-card space-y-2" data-testid={`card-post-${p.id}`}>
@@ -1462,7 +1654,7 @@ function PostRow({
         </span>
         {p.ai_generated && (
           <span className="g-chip g-chip--sm">
-            AI-generated{p.state === "draft" ? " draft" : ""}
+            {p.state === "draft" ? "Draft written for you" : "Written for you"}
           </span>
         )}
         {dirty && <span className="g-chip g-chip--sm" data-testid={`chip-post-unsaved-${p.id}`}>Unsaved edit</span>}
@@ -1524,6 +1716,41 @@ function PostRow({
             testId={`button-post-cancel-${p.id}`}
           />
         )}
+        {more && ["failed", "uncertain"].includes(p.state) && (
+          <GooglePill
+            variant="solid"
+            disabled={pending}
+            onClick={() => (p.state === "uncertain" ? setConfirm("retry") : action("retry"))}
+            label="Retry"
+            testId={`button-post-retry-${p.id}`}
+          />
+        )}
+        {more && ["queued", "failed", "uncertain", "cancelled"].includes(p.state) && (
+          <GooglePill
+            disabled={pending}
+            onClick={() => (p.state === "uncertain" ? setConfirm("to_draft") : action("to_draft"))}
+            label="Move to drafts"
+            testId={`button-post-to-draft-${p.id}`}
+          />
+        )}
+        {more && (
+          <GooglePill
+            disabled={pending || !p.business_id}
+            title={p.business_id ? "Open a copy of this post in New post" : `This post isn’t assigned to a ${businessWord()}`}
+            onClick={more.duplicate}
+            label="Duplicate"
+            testId={`button-post-duplicate-${p.id}`}
+          />
+        )}
+        {more && ["draft", "cancelled", "failed"].includes(p.state) && (
+          <GooglePill
+            variant="quiet"
+            disabled={pending}
+            onClick={() => setConfirm("delete")}
+            label="Delete"
+            testId={`button-post-delete-${p.id}`}
+          />
+        )}
         {p.public_url && (
           <GooglePill icon={ExternalLink} href={p.public_url} external label="View published post" />
         )}
@@ -1553,6 +1780,32 @@ function PostRow({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <AlertDialog open={confirm !== null} onOpenChange={(open) => { if (!open) setConfirm(null); }}>
+        <AlertDialogContent data-testid={`dialog-post-${confirm ?? "confirm"}-${p.id}`}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {confirm === "delete" ? `Delete this ${p.state === "draft" ? "draft" : p.state === "failed" ? "failed post" : "cancelled post"}?` : confirm === "retry" ? "Send this post again?" : "Move this post back to drafts?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirm === "delete"
+                ? `It is removed from your posts for good. Nothing changes on ${platformName}. This can't be undone.`
+                : <>
+                  We don&rsquo;t know whether {platformName} received this post. <strong>Check the account first</strong>: if it is already there,
+                  {confirm === "retry" ? " sending it again publishes it a second time." : " approving the draft later publishes it a second time."}
+                </>}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{confirm === "delete" ? "Keep it" : "Not yet"}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => { const what = confirm; setConfirm(null); if (what === "delete") more?.remove(); else if (what) action(what, undefined, true); }}
+              data-testid={`button-post-confirm-${p.id}`}
+            >
+              {confirm === "delete" ? "Delete" : confirm === "retry" ? "I checked — send it again" : "I checked — move to drafts"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </article>
   );
 }
@@ -1569,7 +1822,7 @@ function OpenOneBusiness({ view }: { view: SocialView }) {
   return (
     <span className="flex flex-wrap items-center gap-2">
       {items.map((b) => <GooglePill key={b.id} size="sm" label={`Open ${b.business_name}${b.city ? ` · ${b.city}` : ""}`} onClick={() => navigate(socialHref(view, String(b.id)))} testId={`button-open-business-${b.id}`} />)}
-      {total > items.length && <GooglePill size="sm" variant="outline" label={`All ${total} businesses…`} onClick={() => navigate(socialHref(view, null, { pick: "1" }))} />}
+      {total > items.length && <GooglePill size="sm" variant="outline" label={`All ${total} ${businessWord("many")}…`} onClick={() => navigate(socialHref(view, null, { pick: "1" }))} />}
     </span>
   );
 }
@@ -1580,13 +1833,13 @@ function BusinessSwitch({ business, items, total, onChange }: { business: string
   const listed = items.some((b) => String(b.id) === business) || business === "all" || !business;
   return (
     <label className="flex min-w-0 items-center gap-2 text-sm" data-testid="social-business-switch">
-      <span className="g-text-2 shrink-0">Business</span>
-      <select aria-label="Business" className={`${selectClass} max-w-[22rem]`} value={business ?? ""} onChange={(e) => onChange(e.target.value === "__pick" ? "" : e.target.value)}>
-        {!business && <option value="">Choose a business…</option>}
-        {!listed && <option value={business!}>This business</option>}
+      <span className="g-text-2 shrink-0">{businessWord("one", true)}</span>
+      <select aria-label={businessWord("one", true)} className={`${selectClass} max-w-[22rem]`} value={business ?? ""} onChange={(e) => onChange(e.target.value === "__pick" ? "" : e.target.value)}>
+        {!business && <option value="">Choose a {businessWord()}…</option>}
+        {!listed && <option value={business!}>This {businessWord()}</option>}
         {items.map((b) => <option key={b.id} value={String(b.id)}>{b.business_name}{b.city ? ` · ${b.city}` : ""}</option>)}
-        {(total > 1 || business === "all") && <option value="all">All clients (calendar and posts)</option>}
-        <option value="__pick">{total > 1 ? `All ${total} businesses and bulk actions…` : "Business list…"}</option>
+        {(total > 1 || business === "all") && <option value="all">{isSocialSite() ? "All brands (calendar and posts)" : "All clients (calendar and posts)"}</option>}
+        <option value="__pick">{total > 1 ? `All ${total} ${businessWord("many")} and bulk actions…` : `${businessWord("one", true)} list…`}</option>
       </select>
     </label>
   );

@@ -27,7 +27,7 @@ import { logMemberAuth } from "./crm/activity";
 import { resolveGoogleUrl } from "./google-url-resolver";
 import { GOOGLE_REVIEW_LINK_MESSAGE, googleReviewLink } from "./route-guards";
 import { isPlatformAdmin } from "./admin";
-import { siteBaseUrl, oauthBaseUrl } from "./site-context";
+import { siteBaseUrl, oauthBaseUrl, isSocialHost, socialBaseUrl } from "./site-context";
 import { reportMetaSignup, requestIp } from "./meta-pixel";
 import { recordSignupAttribution } from "./analytics-attribution";
 import { ensureSignupLeadsSchema, registerSignupLeadRoutes, markLeadConverted, needsSignupDetails } from "./signup-leads";
@@ -81,6 +81,8 @@ export function getBaseUrl(req: any): string {
   // portal subdomain point back at the domain the user is actually using.
   // Unknown hosts fall back to the primary domain — a spoofed Host header must
   // never end up inside an outgoing email or an OAuth callback.
+  // A request made on ConstructHUB Social's host gets links back to that host (verify email, password reset).
+  if (isSocialHost(req)) return socialBaseUrl(req);
   return siteBaseUrl(req);
 }
 
@@ -229,7 +231,10 @@ export async function setupAuth(app: Express) {
           // the welcome email goes now (once per user; never blocks the login).
           // Its links are app links (Pricing, Settings…), so they use the app
           // origin, not getBaseUrl(): in production that is the CRM portal host.
-          void sendWelcomeEmail(newUser.id, appBaseUrl(req))
+          // A sign-up on the social host gets ConstructHUB Social's welcome and
+          // links back to that host instead.
+          const social = isSocialHost(req);
+          void sendWelcomeEmail(newUser.id, social ? socialBaseUrl(req) : appBaseUrl(req), { social })
             .catch((err: any) => console.error("Failed to send welcome email:", err?.message || err));
           // First-touch campaign of this browser, if it accepted analytics (never blocks the login).
           void recordSignupAttribution(newUser.id, req.headers?.cookie);
@@ -281,6 +286,12 @@ export async function setupAuth(app: Express) {
     if (req.query.app === "1" && !challenge) return res.status(400).json({ message: "S256 PKCE challenge required" });
     const callbackURL = `${oauthBaseUrl(req)}/api/auth/google/callback`;
     if (req.query.gbp === "1") return res.redirect("/api/gbp/connect");
+    // The social host's callback has to be registered on the Google client first (docs/social-product/README.md,
+    // "Console changes"); until SOCIAL_GOOGLE_SIGNIN=on says it is, the sign-in page explains instead of Google
+    // answering redirect_uri_mismatch.
+    if (isSocialHost(req) && process.env.SOCIAL_GOOGLE_SIGNIN !== "on" && process.env.NODE_ENV === "production") {
+      return res.redirect("/auth?error=google-unavailable");
+    }
     if (!googleConfigured) {
       // A step-up returns to its page with the usual failure flag; a sign-in
       // lands on /auth, which explains that Google sign-in is unavailable.
@@ -514,7 +525,8 @@ export async function setupAuth(app: Express) {
 
       try {
         const baseUrl = getBaseUrl(req);
-        await sendVerificationEmail(newUser.email, verificationToken, baseUrl);
+        // getBaseUrl already keeps the link on the social host; the flag picks its wording too.
+        await sendVerificationEmail(newUser.email, verificationToken, baseUrl, { social: isSocialHost(req) });
       } catch (emailErr) {
         logError("Failed to send verification email:", emailErr);
       }
@@ -654,8 +666,10 @@ export async function setupAuth(app: Express) {
 
       // The account is usable from here: welcome + first steps, once per user.
       // The verification redirect never waits on (or fails because of) mail.
-      // App origin for the links (see the Google sign-up hook above).
-      void sendWelcomeEmail(user.id, appBaseUrl(req))
+      // App origin for the links (see the Google sign-up hook above) — or the
+      // social host's when the link was clicked there (a social sign-up).
+      const social = isSocialHost(req);
+      void sendWelcomeEmail(user.id, social ? socialBaseUrl(req) : appBaseUrl(req), { social })
         .catch((err: any) => console.error("Failed to send welcome email:", err?.message || err));
 
       // A still-valid email link must never bypass a subsequently enabled second factor.
@@ -702,7 +716,7 @@ export async function setupAuth(app: Express) {
         .where(eq(users.id, user.id));
 
       const baseUrl = getBaseUrl(req);
-      await sendVerificationEmail(user.email, verificationToken, baseUrl);
+      await sendVerificationEmail(user.email, verificationToken, baseUrl, { social: isSocialHost(req) });
 
       res.json({ message: "Verification email sent. Check your inbox." });
     } catch (err: any) {

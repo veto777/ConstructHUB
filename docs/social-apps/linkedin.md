@@ -4,8 +4,11 @@
 Blanks (`____`) are for the owner. **(verified 2026-10-11)** = read on learn.microsoft.com/linkedin
 that day (sources in section 9); **(to confirm)** = our understanding only.
 
-The native LinkedIn connection is **not built**; today the Social Media tool reaches LinkedIn only
-through ConstructHUB's Outstand account (`server/social/outstand.ts`). Section 5 lists what to build.
+The native LinkedIn connection is **built** (2026-11-14, adapter `linkedin` in
+`server/social/native-nets.ts`) and stays dark until `SOCIAL_LINKEDIN_CLIENT_ID` /
+`SOCIAL_LINKEDIN_CLIENT_SECRET` are installed; until then the Social Media tool reaches LinkedIn only
+through ConstructHUB's Outstand account (`server/social/outstand.ts`). Section 5 says what is built
+and what is left.
 
 **Product to apply for: Community Management API** (LinkedIn Marketing API program). It is the only
 product that grants `w_organization_social` (post as a Company Page) to a third-party app. It also
@@ -48,8 +51,9 @@ grants `w_member_social` (post as the person).
    that URL while signed in and clicks **Verify** (**verified**: "Ensure a super admin of the
    LinkedIn Page … has verified your application"). Do this BEFORE requesting access.
 4. **Auth** tab → **OAuth 2.0 settings → Authorized redirect URLs for your app** → add
-   `https://constructhub.us/api/social/oauth/linkedin/callback` (absolute, https, no `#`; query
-   parameters are ignored — **verified**). Add the same path for any other host serving the tool.
+   `https://constructhub.us/api/social/native/linkedin/callback` (absolute, https, no `#`; query
+   parameters are ignored — **verified**). This is the address the code sends (`netRedirect`, built
+   from `APP_URL`); if `APP_URL` is another host, register that host's address instead.
 5. **Products** tab → **Community Management API → Request access** → complete the form (3.1).
    Do **not** add any other product to this app, before or after **(after approval adding a
    self-serve product may be possible but is not documented — don't)**.
@@ -182,44 +186,48 @@ can be removed there. Scroll to the LinkedIn section of https://constructhub.us/
 
 ---
 
-## 5. What ConstructHUB must build or change BEFORE submitting
+## 5. What is built, and what is left BEFORE submitting
 
-Development tier only needs the form and prerequisites, so it can be requested **now**, before code
-— and should be, because the 12-month clock and the API quotas only matter once building starts.
-Everything below is needed **before the Standard tier request**.
+Development tier only needs the form and prerequisites, so it can be requested **now**. The
+connection below was built on 2026-11-14 against the docs in section 9 (re-read that day, version
+`li-lms-2026-10`); **nothing has run against LinkedIn yet** — there is no app and no token — so every
+call is checked only against a fake LinkedIn in `server/social/native-linkedin.test.ts`.
 
-1. **Connect** `GET /api/social/oauth/linkedin/connect` (signed-in only, one-time `state` in session,
-   10 min) and **callback** `GET /api/social/oauth/linkedin/callback`: compare state (401 on
-   mismatch — **verified** guidance), handle `error=user_cancelled_authorize`, exchange the code,
-   store token + expiry (+ refresh token if issued) **encrypted** (`SOCIAL_ENCRYPTION_KEY` pattern).
-2. **Page picker**: `organizationAcls?q=roleAssignee&role=ADMINISTRATOR&state=APPROVED` (and
-   CONTENT_ADMINISTRATOR if `w_organization_social` covers it for listing — **to confirm**) →
-   organization lookup for name + logo. Store only org URN, name, logo URL (org name/logo may be
-   cached 30 days for orgs that haven't authenticated; for an authenticated org's profile data 8
-   weeks — **verified** data-storage table; refresh on use).
-3. **Publish worker**: Images/Videos/Documents upload → `POST /rest/posts` with
-   `author` (org or person URN), `commentary`, `visibility: PUBLIC`,
-   `distribution.feedDistribution: MAIN_FEED`, `lifecycleState: PUBLISHED` → read `x-restli-id` →
-   poll `GET /rest/posts/{urn}?viewContext=AUTHOR` until `PUBLISHED` or `PUBLISH_FAILED` → store URN,
-   permalink, status, our own failure sentence. Escape LinkedIn "little" text reserved characters in
-   commentary **(to confirm the escaping rules in the little Text Format page)**.
-4. **Token health**: show "expires in N days"; when < 7 days or 401, mark **Reconnect needed** and
-   e-mail the customer; no silent failures (matches LinkedIn's CM-002…CM-006 integration
-   requirements — **verified** list).
-5. **Rate limits in Development tier**: 500 calls/app/24 h and 100/member/24 h, no BATCH_GET
-   (**verified**) — keep polling sparse (e.g. one status read at +30 s and +5 min), and cap the
-   number of pilot customers.
-6. **Data rules (verified, Marketing API restrictions)**: never copy LinkedIn member data into the
-   CRM, leads, audiences or exports; don't show it to anyone outside that customer's account; don't
-   store other members' profile data (24 h cache max) or member social activity (48 h). What we
-   store — our own post URNs, the customer's own text they typed in ConstructHUB, org URN/name/logo —
-   is either unrestricted (IDs/URNs) or data the client gave us, which the storage table excludes.
-7. **Disconnect**: delete tokens and LinkedIn rows at once (LinkedIn has no general revoke endpoint
-   documented on the pages read; tell the user they can also remove the app in LinkedIn settings —
-   **to confirm**). Account deletion runs the same purge.
-8. **Versioning**: one `LINKEDIN_API_VERSION` env; reminder before each sunset.
-9. **Reviewer account** (same as Meta): Social Media module enabled, no 2FA, sample image + video.
-10. **Legal pages** below.
+### 5.0 Switching it on
+
+1. Auth tab → **Authorized redirect URLs**: exactly
+   `https://constructhub.us/api/social/native/linkedin/callback`.
+2. Server `.env`: `SOCIAL_LINKEDIN_CLIENT_ID=…`, `SOCIAL_LINKEDIN_CLIENT_SECRET=…`, restart. Without
+   both, LinkedIn does not appear under Connected accounts (`netConfigured`).
+3. Like the rest of ConstructHUB Direct it shows to platform admins and `SOCIAL_NATIVE_EMAILS` only,
+   until `SOCIAL_NATIVE_PUBLIC=true` or `SOCIAL_NATIVE_PUBLIC_NETWORKS` lists `linkedin`.
+4. Optional: `LINKEDIN_API_VERSION=YYYYMM` (default `202610`; LinkedIn sunsets a version after about
+   a year — 202511 goes on 2026-11-16), `SOCIAL_LINKEDIN_EXTRA_SCOPES`, `SOCIAL_LINKEDIN_COMMENTS=on`
+   (both below).
+
+### 5.0a Built
+
+| # | What | Where |
+| --- | --- | --- |
+| 1 | **Connect**: `POST /api/social/native/connect` `{network:"linkedin"}` → LinkedIn's consent with the five scopes of 2.2 → **callback** `GET /api/social/native/linkedin/callback` (one-use `state` in the session, 10 minutes; a cancelled consent returns "cancelled"). Token, expiry and the refresh token (when LinkedIn sends one) are stored encrypted (`GBP_TOKEN_KEY`). Who signed in: `GET /v2/me` (`r_basicprofile`): id + name; no picture is kept (LinkedIn's picture addresses expire) | `netAuthUrl`, `linkedinExchange` |
+| 2 | **Page picker**: `GET /rest/organizationAcls?q=roleAssignee&role=ADMINISTRATOR&state=APPROVED`, then `GET /rest/organizations/{id}` per Page for the name (no BATCH_GET — the Development tier forbids it). In the composer the LinkedIn account offers "Personal profile" plus each Page; "Refresh pages" re-reads them. Only the Page id and name are stored | `linkedinPages`, `NativeClient.targets` |
+| 3 | **Publish**: `POST /rest/posts` as `urn:li:organization:{id}` or `urn:li:person:{id}`, `visibility: PUBLIC`, `feedDistribution: MAIN_FEED`, `lifecycleState: PUBLISHED`; the URN comes from `x-restli-id`; link `https://www.linkedin.com/feed/update/{urn}/`. Text ≤ 3,000; one photo (`content.media`), 2–20 photos (`content.multiImage`), or one video. Photos: Images API `initializeUpload` + PUT (WebP is re-encoded as JPEG). Video: Videos API `initializeUpload` → PUT each part → `finalizeUpload`, then the queue polls `GET /rest/videos/{urn}` and creates the post once it is `AVAILABLE` (`PROCESSING_FAILED` fails the post with LinkedIn's reason). Commentary is escaped for the "little" text format (reserved characters `\ | { } @ [ ] ( ) < > * _ ~`, and a `#` that is not a hashtag) | `linkedinPublish`, `linkedinRead`, `linkedinText` |
+| 4 | **Token health**: with a refresh token the access token is renewed in its last 7 days (`grant_type=refresh_token`); without one it is used to its last day, and a 401 or an expired token marks the account **Reconnect needed** (the post fails with that sentence — no silent failure) | `netRefresh`, `NativeClient.token` |
+| 5 | **Delete**: `DELETE /rest/posts/{urn}`; the ConstructHUB record stays, marked deleted | `linkedinDelete` |
+| 6 | **Statistics (Pages only)**: followers (`/rest/networkSizes/{org}?edgeType=COMPANY_FOLLOWED_BY_MEMBER`), followers gained (`/rest/organizationalEntityFollowerStatistics`, time-bound), impressions and engagement (`/rest/organizationalEntityShareStatistics`, time-bound; per post with `shares=List(…)` / `ugcPosts=List(…)`). A member's own profile and its posts show a note instead: LinkedIn gives the app no statistics for them | `linkedinPageStats`, `linkedinPostStats`, `server/social/insights.ts` |
+| 7 | **Comments — built, switched OFF**: list / add / reply / delete on a Page's posts through `/rest/socialActions/{urn}/comments`, shown only with `SOCIAL_LINKEDIN_COMMENTS=on`. Off by default because sections 3.1, 4 and 5.2 of this kit tell LinkedIn that ConstructHUB does **not** read comments — change those texts (and the screencast narration) before switching it on. Commenters are shown as "LinkedIn member" (no profile lookups). LinkedIn's Comments API page lists `r_organization_social_feed` / `w_organization_social_feed` as the permissions, while the Posts API page says `r_/w_organization_social` cover comments **(to confirm with a real token)**; if the feed scopes turn out to be required and the app is approved for them, add them with `SOCIAL_LINKEDIN_EXTRA_SCOPES` (customers must then reconnect). A 403 shows "manage them on LinkedIn" | `linkedinComments`, `linkedinAddComment`, `linkedinDeleteComment` |
+| 8 | **Disconnect**: the stored tokens and account rows are deleted at once (there is no revoke endpoint; the member can also remove the app in LinkedIn settings) | `removeNativeAccounts` |
+| 9 | **Versioning**: one `LINKEDIN_API_VERSION` env, sent as `LinkedIn-Version` on every `/rest` call | `linkedinVersion` |
+
+### 5.0b Not built / to confirm with a real token
+
+- **PDF documents** (Documents API) — the composer has no PDF upload; drop the "or a PDF" words from 3.1 or build it.
+- **Reading the post back** (`GET /rest/posts/{urn}?viewContext=AUTHOR`) is not used: text and photo posts are final at the `201`, and a video post is created only after the video is `AVAILABLE`. So `r_organization_social` is used only by the (switched-off) comments — keep it in the consent only if comments will be switched on.
+- **"Expires in N days" and the reminder e-mail** before a 60-day token runs out (item 4 of the old list) — the account only turns to Reconnect needed when the token stops working.
+- **Hiding a comment**, member-profile analytics, follower demographics: not available / not requested.
+- To confirm on first use: whether `/v2/me` answers with `r_basicprofile` on a Community Management app; the `ugcPosts=List(…)` form of the per-post statistics (the page shows it only in the old `ugcPosts[0]=` syntax); whether a `.mov` is accepted (the Videos API page says MP4); the Development tier's 100 calls per member per day — account statistics cost three calls per Page (five Pages at most), cached 10 minutes.
+- Data rules (Marketing API restrictions): unchanged — nothing from LinkedIn goes to the CRM; we store our own post URNs, the Page id and name, and the customer's own text.
+- Reviewer account and legal pages: as before (below).
 
 ### 5.1 Terms — new paragraph for section 13
 

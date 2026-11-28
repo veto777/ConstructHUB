@@ -12,6 +12,8 @@
  * they take the shared content shape (LandingContent), and the few lines that
  * differ — the back link, the compare link, the closing headline — are props.
  */
+import { SOCIAL_SITE_ORIGIN } from "@shared/social-site";
+import { SOCIAL_PLAN_KEYS, SOCIAL_PRODUCT_NAME, socialPriceLabel } from "@shared/social-plans";
 import { useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { ArrowRight, CheckCircle2, ChevronDown, Minus, X } from "lucide-react";
@@ -562,6 +564,13 @@ export function FaqSection({ page, n, tone }: { page: LandingContent; n: string;
           </details>
         ))}
       </div>
+      {/* The same tool is also sold on its own, to any business (shared/social-plans.ts). */}
+      {"key" in page && page.key === "social" && (
+        <p className="mt-8 text-[15.5px] leading-relaxed text-mkt-ink-soft" data-testid="text-social-product-link">
+          Only need social posting? <a href={`${SOCIAL_SITE_ORIGIN}/`} className="font-semibold text-mkt-orange-ink underline decoration-mkt-orange-soft decoration-2 underline-offset-[3px] hover:decoration-mkt-orange" data-testid="link-social-product">{SOCIAL_PRODUCT_NAME}</a> is
+          this tool sold on its own, for any kind of business, from {socialPriceLabel(SOCIAL_PLAN_KEYS[0])} a month.
+        </p>
+      )}
     </Band>
   );
 }

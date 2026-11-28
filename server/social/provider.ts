@@ -18,7 +18,8 @@ export type PostPayload = {
   scheduledTime?: string;
 };
 export type SubmitResult = { submissionId: string };
-export type StatusResult = { state: "submitted" | "published" | "failed"; publicUrl: string | null; error: string | null };
+/** `uncertain`: the network may have published the post but never confirmed it — terminal, never retried on its own. */
+export type StatusResult = { state: "submitted" | "published" | "failed" | "uncertain"; publicUrl: string | null; error: string | null };
 export type UploadStart = { presignedUrl: string; contentType?: string; /** Known now (ConstructHUB Direct), or after confirmUpload (Outstand). */ publicUrl: string | null; uploadId?: string };
 
 export interface SocialClient {

@@ -295,6 +295,7 @@ export const HELP_ROUTES: readonly HelpRouteRow[] = [
   {"key":"social-media.compose","route":"/social-media","group":"Tools","parent":"social-media"},
   {"key":"social-media.google-business-profile","route":"/social-media","group":"Tools","parent":"social-media"},
   {"key":"social-media.inbox","route":"/social-media","group":"Tools","parent":"social-media"},
+  {"key":"social-media.logs","route":"/social-media","group":"Tools","parent":"social-media"},
   {"key":"social-media.posts","route":"/social-media","group":"Tools","parent":"social-media"},
   {"key":"social-youtube","route":"/social-media","group":"Tools"},
   {"key":"vpn-shield","route":"/vpn-shield","group":"Tools"},
