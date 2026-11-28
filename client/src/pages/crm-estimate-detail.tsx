@@ -53,6 +53,11 @@ interface EditLine {
   priceText: string;
   taxable: boolean;
   hiddenFromClient: boolean;
+  // Carried through untouched: the save replaces every line, so anything not
+  // sent back is lost (cost, price-book link, hand-picked scope category).
+  unitCostCents?: number | null;
+  pricebookItemId?: string | null;
+  scopeCategory?: string | null;
 }
 
 const BLANK: EditLine = {
@@ -145,7 +150,7 @@ export default function CrmEstimateDetailPage() {
     if (!e) return;
     setTitle(e.title ?? "");
     setIntro(e.introText ?? "");
-    setTaxPct(((e.taxRateBps ?? 0) / 100).toString());
+    setTaxPct(String(Number(((e.taxRateBps ?? 0) / 100).toFixed(4))));
     setDeposit(e.depositCents != null ? (e.depositCents / 100).toString() : "");
     setDivisionId(e.divisionId ?? "");
     setStatus(e.status ?? "draft");
@@ -158,6 +163,9 @@ export default function CrmEstimateDetailPage() {
       priceText: (((i.unitPriceCents ?? 0) as number) / 100).toString(),
       taxable: i.taxable ?? true,
       hiddenFromClient: i.hiddenFromClient ?? false,
+      unitCostCents: i.unitCostCents,
+      pricebookItemId: i.pricebookItemId,
+      scopeCategory: i.scopeCategory,
     })));
     setEditing(true);
   };
@@ -171,7 +179,7 @@ export default function CrmEstimateDetailPage() {
       subtotal += c;
       if (l.taxable) taxable += c;
     }
-    const tax = Math.round((Math.max(0, taxable - discount) * Math.round((parseFloat(taxPct) || 0) * 100)) / 10000);
+    const tax = Math.round((Math.max(0, taxable - discount) * (Math.round((parseFloat(taxPct) || 0) * 10000) / 100)) / 10000);
     return { subtotal, discount, tax, total: Math.max(0, subtotal - discount + tax) };
   }, [lines, taxPct]);
 
@@ -217,7 +225,7 @@ export default function CrmEstimateDetailPage() {
       return (await apiRequest("PATCH", `/api/crm/estimates/${id}`, {
         title: title.trim() || "Estimate",
         introText: intro.trim() || null,
-        taxRateBps: Math.round((parseFloat(taxPct) || 0) * 100),
+        taxRateBps: (Math.round((parseFloat(taxPct) || 0) * 10000) / 100),
         depositCents,
         divisionId: divisionId || null,
         // Only a status the person actually changed. An untouched select can
@@ -234,6 +242,9 @@ export default function CrmEstimateDetailPage() {
           taxable: l.taxable,
           hiddenFromClient: l.hiddenFromClient,
           sortOrder: idx,
+          unitCostCents: l.unitCostCents ?? undefined,
+          pricebookItemId: l.pricebookItemId ?? undefined,
+          scopeCategory: l.scopeCategory ?? undefined,
         })),
       })).json();
     },
@@ -251,6 +262,9 @@ export default function CrmEstimateDetailPage() {
     mutationFn: async () => (await apiRequest("POST", `/api/crm/estimates/${id}/send`, {})).json(),
     onSuccess: async (r: any) => {
       queryClient.invalidateQueries({ queryKey: [`/api/crm/estimates/${id}`] });
+      // The lists and the client page show this estimate's status too.
+      queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("/api/crm/estimates") });
+      if (e?.customerId) queryClient.invalidateQueries({ queryKey: [`/api/crm/customers/${e.customerId}`] });
       if (r.emailed) {
         toast({ title: "Estimate sent", description: `Emailed to ${r.estimate?.sentToEmail ?? "the client"}.` });
       } else {
@@ -470,7 +484,7 @@ export default function CrmEstimateDetailPage() {
                       <div><span className="text-muted-foreground">Estimate:</span> <span className="font-medium">{e.number} · {e.title}</span></div>
                       <div><span className="text-muted-foreground">Total:</span> <span className="font-medium">{money(e.totalCents)}</span>
                         {e.depositCents ? <> · <span className="text-muted-foreground">deposit</span> <span className="font-medium">{money(e.depositCents)}</span></> : null}
-                        {" "}· <span className="text-muted-foreground">tax</span> <span className="font-medium">{((e.taxRateBps ?? 0) / 100).toString()}%</span></div>
+                        {" "}· <span className="text-muted-foreground">tax</span> <span className="font-medium">{String(Number(((e.taxRateBps ?? 0) / 100).toFixed(4)))}%</span></div>
                       <div className="text-muted-foreground">The client gets an email with a link to view and approve it.</div>
                     </div>
                   ),
@@ -570,7 +584,7 @@ export default function CrmEstimateDetailPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label className="text-xs">Tax %</Label>
-                  <Input type="number" step="0.01" min={0} max={TAX_MAX_PCT} value={taxPct}
+                  <Input type="number" step="0.0001" min={0} max={TAX_MAX_PCT} value={taxPct}
                     onChange={(ev) => setTaxPct(ev.target.value)}
                     aria-invalid={Number(taxPct) > TAX_MAX_PCT || Number(taxPct) < 0}
                     data-testid="input-edit-tax" />

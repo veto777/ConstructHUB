@@ -32,9 +32,29 @@
  */
 import type { Request, Response, NextFunction } from "express";
 import { allow } from "./client-auth";
+import { createHash } from "crypto";
 
 /** The caller's IP as Express resolved it (trust-proxy aware), never a raw header. */
 const clientIp = (req: Request): string => String(req.ip || req.socket?.remoteAddress || "unknown");
+
+/**
+ * How long a hosted Checkout session we create stays payable. Stripe's minimum is 30 minutes from creation and
+ * its default is 24 hours; without an explicit expiry a link stays live long after the "one open checkout" guard
+ * stopped watching it, and the same balance can be paid twice. One minute above the minimum absorbs clock skew.
+ */
+export const CHECKOUT_SESSION_LIFETIME_MIN = 31;
+/** The "one open checkout at a time" guard: it must outlast the session it guards, so a little longer. */
+export const OPEN_SESSION_WINDOW_MIN = CHECKOUT_SESSION_LIFETIME_MIN + 2;
+/** `expires_at` (unix seconds) for a Checkout session created now. */
+export function checkoutExpiresAt(nowMs: number = Date.now()): number {
+  return Math.floor(nowMs / 1000) + CHECKOUT_SESSION_LIFETIME_MIN * 60;
+}
+/**
+ * A bank transfer (ACH) that finished checkout is "processing" until it settles or fails days later. While one is
+ * clearing, the same balance must not be paid or recorded again. Bounded, so a transfer whose outcome never
+ * reached us cannot lock a document forever (ACH settles or fails within a few business days).
+ */
+export const CLEARING_WINDOW_DAYS = 21;
 
 /** Budgets per 15-minute window. */
 export const PAYMENT_LIMITS = {
@@ -98,7 +118,7 @@ export function publicPayLimit(req: Request, res: Response, next: NextFunction):
 // ── Idempotency for recorded payments ───────────────────────────────────────
 
 const IDEMPOTENCY_TTL_MS = 15 * 60 * 1000;
-type Remembered = { at: number; status: number; body: unknown } | { at: number; inflight: true };
+type Remembered = { at: number; print: string; status: number; body: unknown } | { at: number; print: string; inflight: true };
 const remembered = new Map<string, Remembered>();
 
 function idemKey(req: Request, orgId: string): string | null {
@@ -106,6 +126,19 @@ function idemKey(req: Request, orgId: string): string | null {
   const key = Array.isArray(raw) ? raw[0] : raw;
   if (!key || typeof key !== "string" || key.length < 8 || key.length > 128) return null;
   return `${orgId}:${req.path}:${key}`;
+}
+
+/**
+ * What the request asks for, apart from the proof photo: a retry uploads its photo again and gets a new
+ * attachment id, but it is still the same payment. Stored with the claim so a DIFFERENT request that reuses a
+ * key (a page loaded before the form rotated its key per write) is refused, never replayed as the first one and
+ * never written a second time.
+ */
+function bodyPrint(req: Request): string {
+  try {
+    const b = req.body && typeof req.body === "object" ? { ...(req.body as Record<string, unknown>), proofAttachmentId: undefined } : req.body ?? null;
+    return createHash("sha1").update(JSON.stringify(b)).digest("hex").slice(0, 16);
+  } catch { return ""; }
 }
 
 function sweep(now: number) {
@@ -117,6 +150,7 @@ export type IdempotencyClaim =
   | { kind: "none" }
   | { kind: "replay"; status: number; body: unknown }
   | { kind: "inflight" }
+  | { kind: "mismatch" }
   | { kind: "claimed" };
 
 /**
@@ -131,18 +165,20 @@ export function claimIdempotent(req: Request, orgId: string): IdempotencyClaim {
   const now = Date.now();
   const hit = remembered.get(k);
   if (hit && now - hit.at <= IDEMPOTENCY_TTL_MS) {
+    if (hit.print !== bodyPrint(req)) { console.warn(`[payments-guard] idempotency key reused for a different ${req.method} ${req.path} for org ${orgId}`); return { kind: "mismatch" }; }
     if ("inflight" in hit) { console.warn(`[payments-guard] duplicate in-flight ${req.method} ${req.path} for org ${orgId}`); return { kind: "inflight" }; }
     console.warn(`[payments-guard] replayed idempotent ${req.method} ${req.path} for org ${orgId}`);
     return { kind: "replay", status: hit.status, body: hit.body };
   }
   sweep(now);
-  remembered.set(k, { at: now, inflight: true });
+  remembered.set(k, { at: now, print: bodyPrint(req), inflight: true });
   return { kind: "claimed" };
 }
 
 /** Answer an in-flight / replay claim on the response; true when the caller must stop. */
 export function answerIdempotent(res: Response, req: Request, claim: IdempotencyClaim): boolean {
   if (claim.kind === "replay") { res.status(claim.status).json(claim.body); return true; }
+  if (claim.kind === "mismatch") { res.status(409).json({ message: "This form was already submitted. Refresh the page to see the result before sending anything else." }); return true; }
   if (claim.kind === "inflight") { refuse(res, req, "duplicate in-flight idempotency key", 409); return true; }
   return false;
 }
@@ -151,7 +187,7 @@ export function answerIdempotent(res: Response, req: Request, claim: Idempotency
 export function rememberIdempotent(req: Request, orgId: string, status: number, body: unknown): void {
   const k = idemKey(req, orgId);
   if (!k) return;
-  remembered.set(k, { at: Date.now(), status, body });
+  remembered.set(k, { at: Date.now(), print: bodyPrint(req), status, body });
 }
 
 /** The work failed or was refused: free the key so an honest retry can go through. */

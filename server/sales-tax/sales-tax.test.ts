@@ -10,7 +10,7 @@ import { cityKey } from "./city-key";
 import { parseCsv, toPct, titleCase } from "./fetch-util";
 import { parseWaCsv, parseWaPeriod } from "./sources/wa";
 import { pickCityRow, contentHash, packResult, unpackResult, type BundledSalesTaxFile } from "./store";
-import { pctToBps, quarterLabel } from "./types";
+import { notYetInForce, pctToBps, quarterLabel } from "./types";
 import { parseWaAddressXml } from "./wa-address";
 import { CONSTRUCTION_TAX_TREATMENT, constructionTaxTreatment } from "@shared/construction-tax-treatment";
 
@@ -79,7 +79,9 @@ describe("helpers", () => {
     expect(toPct(".0920", true)).toBe(9.2);
     expect(toPct("8.875%", false)).toBe(8.875);
     expect(pctToBps(9.2)).toBe(920);
-    expect(pctToBps(8.875)).toBe(888);
+    expect(pctToBps(8.875)).toBe(887.5);
+    expect(pctToBps(6.625)).toBe(662.5);
+    expect(pctToBps(6.1875)).toBe(618.75);
     expect(quarterLabel("2026-10-01")).toBe("Q4 2026");
     expect(titleCase("SEDRO-WOOLLEY")).toBe("Sedro-Woolley");
   });
@@ -181,4 +183,20 @@ describe("construction tax treatment", () => {
     for (const s of ["OR", "NH", "MT", "DE"]) expect(constructionTaxTreatment(s)?.treatment).toBe("not_taxable");
     expect(constructionTaxTreatment("ZZ")).toBeNull();
   });
+});
+
+// Audit 08 #9: next quarter's files are posted before the quarter starts; the refresh must not load them early.
+describe("notYetInForce", () => {
+  it("holds back a table until its effective date", () => {
+    expect(notYetInForce("2027-01-01", new Date("2026-12-05T08:00:00Z"))).toBe(true);
+    expect(notYetInForce("2027-01-01", new Date("2027-01-01T00:00:00Z"))).toBe(false);
+    expect(notYetInForce("2026-10-01", new Date("2026-12-05T08:00:00Z"))).toBe(false);
+  });
+});
+
+it("represents every bundled published rate to all four percent decimals", () => {
+  const bundle: BundledSalesTaxFile = JSON.parse(readFileSync(join(import.meta.dirname, "..", "data", "sales-tax-rates.json"), "utf8"));
+  for (const state of bundle.states) for (const row of state.rows) {
+    expect((pctToBps(row[5]) / 100).toFixed(4)).toBe(row[5].toFixed(4));
+  }
 });

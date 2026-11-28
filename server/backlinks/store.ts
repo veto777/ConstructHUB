@@ -291,7 +291,7 @@ const toRow = (x: any): BacklinkSourceRow => ({
 });
 
 /** view: "kept" = everything but rejected (the admin page's main tab), "rejected" = only rejected. */
-export type ListFilter = { kind?: BacklinkKind; status?: BacklinkStatus; tier?: string; q?: string; quality?: boolean; view?: "kept" | "rejected"; limit: number; offset: number };
+export type ListFilter = { kind?: BacklinkKind; status?: BacklinkStatus; tier?: string; q?: string; quality?: boolean; view?: "kept" | "rejected"; limit: number; offset: number; /** Keyset on the sort (score, id) for live-filtered lists such as review mode. */ cursor?: { score: number | null; id: number } };
 export async function listSources(f: ListFilter): Promise<{ rows: BacklinkSourceRow[]; total: number }> {
   const where: string[] = [];
   const v: unknown[] = [];
@@ -303,6 +303,12 @@ export async function listSources(f: ListFilter): Promise<{ rows: BacklinkSource
   if (f.tier) where.push(`tier = ${p(f.tier)}`);
   if (f.quality) where.push(QUALITY_SQL);
   if (f.q) where.push(`domain ILIKE ${p(`%${f.q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`)}`);
+  if (f.cursor) {
+    // (score DESC NULLS LAST, id DESC) after the cursor row: every unscored row comes after any scored
+    // cursor; among unscored rows the id decides.
+    const s = p(f.cursor.score), i = p(f.cursor.id);
+    where.push(`((score < ${s} OR (score = ${s} AND id < ${i})) OR (${s}::int IS NOT NULL AND score IS NULL) OR (${s}::int IS NULL AND score IS NULL AND id < ${i}))`);
+  }
   const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
   const total = Number((await db().query(`SELECT count(*)::int n FROM backlink_sources ${w}`, v)).rows[0]?.n ?? 0);
   const rows = (await db().query(
@@ -349,6 +355,8 @@ export async function summary(capUsd: number, config: BacklinkSummary["config"])
 export async function setStatus(id: number, status: BacklinkStatus, by: number, patch: { priceUsd?: number | null; turnaroundDays?: number | null; notes?: string | null } = {}): Promise<boolean> {
   const r = await db().query(
     `UPDATE backlink_sources SET status = $2,
+            attempts = CASE WHEN $2 = 'discovered' THEN 0 ELSE attempts END,
+            lease_token = CASE WHEN $2 = 'discovered' THEN NULL ELSE lease_token END, lease_until = CASE WHEN $2 = 'discovered' THEN NULL ELSE lease_until END,
             price_usd = CASE WHEN $3::boolean THEN $4::numeric ELSE price_usd END, turnaround_days = CASE WHEN $5::boolean THEN $6::integer ELSE turnaround_days END,
             notes = CASE WHEN $7::boolean THEN $8::text ELSE notes END, updated_at = now() WHERE id = $1`,
     [id, status, patch.priceUsd !== undefined, patch.priceUsd ?? null, patch.turnaroundDays !== undefined, patch.turnaroundDays ?? null, patch.notes !== undefined, patch.notes ?? null]);
