@@ -13,7 +13,7 @@ import { SOCIAL_PRODUCT_NAME } from "@shared/social-plans";
 import { BTN_OUTLINE, BTN_PRIMARY, CARD, FIELD, Note, Section, SocialPage, type SocialNavUser } from "./chrome";
 import { limitLabel, refreshSocialAccount, type SocialAccount } from "./use-social-account";
 
-export type Brand = { id: number; businessName: string; website: string | null; description: string | null; categories: string[] | null };
+export type Brand = { id: number; businessName: string; website: string | null; description: string | null; categories: string[] | null; agencyClientId?: number | null };
 export const BRANDS_KEY = ["/api/locations"] as const;
 export const useBrands = () => useQuery<Brand[]>({ queryKey: BRANDS_KEY, queryFn: async () => (await apiRequest("GET", "/api/locations")).json() });
 

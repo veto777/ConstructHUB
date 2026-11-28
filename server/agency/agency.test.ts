@@ -89,15 +89,19 @@ describe('Agency access and 5,000-location scale',()=>{
   it('leaves the owner\'s per-business Social workbench to the Social routes and never answers a business with mixed posts',async()=>{
     const social=async(actor:number,query:any)=>{
       let status=200,data:any,next=false;const res:any={locals:{},status(n:number){status=n;return res;},json(v:any){data=v;return res;}};
-      await middleware({path:'/api/social',method:'GET',query,user:{id:actor},session:{agencyOwner:owner}},res,()=>{next=true;});return {status,data,next};
+      await middleware({path:'/api/social',method:'GET',query,user:{id:actor},session:{agencyOwner:owner}},res,()=>{next=true;});return {status,data,next,locals:res.locals};
     };
     // Owner: the workbench (with or without a business) is served by server/social/routes.ts.
     for(const query of [{businessId:'99999'},{businessId:String(loc)},{}]) expect((await social(owner,query)).next,JSON.stringify(query)).toBe(true);
     // An explicit agency client filter still gets the agency list.
     const filtered=await social(owner,{clientId:String(client)});expect(filtered.next).toBe(false);expect(filtered.data.total).toBe(1000);
-    // Delegated members keep the agency list; a business-scoped request is not answered with every client's posts.
+    // Delegated members keep the agency list; a business-scoped request is not answered with every client's posts:
+    // for a brand the member may see it goes on to the Social routes as the workspace owner (server/social/team.ts,
+    // since 2026-11-28; it was 404 before), and for any other brand it is still 404.
     expect((await social(member,{})).data.total).toBe(1000);
-    const scoped=await social(member,{businessId:String(loc)});expect(scoped.next).toBe(false);expect(scoped.status).toBe(404);
+    const scoped=await social(member,{businessId:String(loc)});expect(scoped.next).toBe(true);expect(scoped.data).toBeUndefined();expect(scoped.locals.agencyOwner).toBe(owner);
+    const foreign=await social(member,{businessId:'99999'});expect(foreign.next).toBe(false);expect(foreign.status).toBe(404);expect(foreign.locals.agencyOwner).toBeUndefined();
+    expect((await social(owner,{businessId:String(loc)})).locals.agencyOwner).toBeUndefined();
   });
   it('names the field a rejected agency form is missing instead of a generic "Invalid input"',async()=>{
     expect((await call('post','/api/agency/clients',owner,{name:'  '})).data).toEqual({message:'Enter a name (1 to 200 characters).'});
