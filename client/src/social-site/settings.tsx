@@ -3,6 +3,7 @@
  * plan and Stripe's customer portal), brands, and — on Agency — the team and API keys.
  */
 import { Suspense, useEffect, useState, type FormEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { apiRequest, apiErrorMessage, queryClient } from "@/lib/queryClient";
 import { lazyPage } from "@/lib/lazy-page";
@@ -96,6 +97,40 @@ function Billing({ account }: { account: SocialAccount | undefined }) {
   );
 }
 
+/** The two emails about posts (server/notification-kinds.ts). The failed-post email links here to be switched off. */
+const POST_EMAILS: { kind: string; label: string }[] = [
+  { kind: "social.post_failed", label: "Email me when a post fails or needs a look" },
+  { kind: "social.post_published", label: "Email me when a post is published" },
+];
+type Pref = { kind: string; inApp: boolean; email: boolean };
+
+function Emails() {
+  const { data, error } = useQuery<{ prefs: Pref[] }>({ queryKey: ["/api/notification-prefs"] });
+  const [busy, setBusy] = useState(false), [failed, setFailed] = useState<string | null>(null);
+  async function set(pref: Pref, email: boolean) {
+    setBusy(true); setFailed(null);
+    try {
+      await apiRequest("PUT", "/api/notification-prefs", { prefs: [{ kind: pref.kind, inApp: pref.inApp, email }] });
+      await queryClient.invalidateQueries({ queryKey: ["/api/notification-prefs"] });
+    } catch (err) { setFailed(apiErrorMessage(err, "That could not be saved. Try again.")); }
+    finally { setBusy(false); }
+  }
+  return (
+    <Block title="Emails" testId="social-settings-emails">
+      {(failed || error) && <Note tone="error" testId="note-social-emails-error">{failed ?? apiErrorMessage(error, "Your email settings could not be loaded.")}</Note>}
+      {!data ? !error && <p className="text-mkt-muted">Loading…</p> : POST_EMAILS.map(({ kind, label }) => {
+        const pref = data.prefs.find((p) => p.kind === kind);
+        return pref && (
+          <label key={kind} className="flex items-center gap-3">
+            <input type="checkbox" className="h-5 w-5 accent-mkt-orange" checked={pref.email} disabled={busy} onChange={(e) => set(pref, e.target.checked)} data-testid={`checkbox-social-email-${kind}`} />
+            <span>{label}</span>
+          </label>
+        );
+      })}
+    </Block>
+  );
+}
+
 export default function SocialSettingsPage({ user, account, onSignOut }: { user: Me; account: SocialAccount | undefined; onSignOut: () => void }) {
   useEffect(() => { document.title = `Settings — ${SOCIAL_PRODUCT_NAME}`; }, []);
   return (
@@ -110,6 +145,7 @@ export default function SocialSettingsPage({ user, account, onSignOut }: { user:
             <Link href="/brands" className={BTN_OUTLINE} data-testid="link-social-brands">Manage brands</Link>
           </Block>
         )}
+        {account?.access.active && <Emails />}
         {account?.access.features.team && (
           <Block title="Team and clients" testId="social-settings-team">
             <p className="text-mkt-ink-soft">Add team members, group brands into client workspaces, and choose which clients each person works on.</p>

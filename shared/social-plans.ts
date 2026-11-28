@@ -139,6 +139,10 @@ export function socialPlanModules(plan: SocialPlanKey): ModuleKey[] {
   return ["socialPublishing", ...(f.writing ? ["autoPosts" as const] : []), ...(f.team ? ["agencyWorkspace" as const] : [])];
 }
 
+/** The cheapest social plan that switches a platform module on (for "this needs the X plan" on the social host), or null when none does. */
+export const socialPlanForModule = (module: ModuleKey): SocialPlanKey | null =>
+  SOCIAL_PLAN_KEYS.find((k) => socialPlanModules(k).includes(module)) ?? null;
+
 /** The platform allowances a social plan raises: brands are business locations; Agency adds workspaces, seats and API units. */
 export function socialPlanLimitFloors(plan: SocialPlanKey): Partial<Record<CountLimitKey, number>> {
   const { limits, features } = SOCIAL_PLANS[plan];

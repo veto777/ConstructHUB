@@ -28,7 +28,8 @@ export const socialNetworkList = (): string =>
 export const SOCIAL_PUBLIC_ROUTES: readonly string[] = ["/", "/pricing"];
 
 const fromPrice = socialPriceLabel(SOCIAL_PLAN_KEYS[0]);
-const trial = SOCIAL_TRIAL_DAYS > 0 ? ` Free for ${SOCIAL_TRIAL_DAYS} days.` : "";
+// One trial per account, ever (server/social/billing.ts): every public line about it says "new accounts".
+const trial = SOCIAL_TRIAL_DAYS > 0 ? ` New accounts get ${SOCIAL_TRIAL_DAYS} days free.` : "";
 
 export const SOCIAL_ROUTE_META: Readonly<Record<string, RouteMeta>> = {
   "/": {
@@ -72,7 +73,7 @@ export const SOCIAL_FAQ: readonly { q: string; a: string }[] = [
   {
     q: "How does the free trial work?",
     a: SOCIAL_TRIAL_DAYS > 0
-      ? `Pick a plan and enter a card. You are not charged for ${SOCIAL_TRIAL_DAYS} days. Cancel before then in Settings and you pay nothing.`
+      ? `The trial is for new accounts. Pick a plan and enter a card. You are not charged for ${SOCIAL_TRIAL_DAYS} days. Cancel before then in Settings and you pay nothing. Each account gets one trial: if you had a plan before and come back, you are charged when you choose a plan.`
       : "There is no free trial right now. You can cancel any time in Settings.",
   },
   {

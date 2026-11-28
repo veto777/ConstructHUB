@@ -75,7 +75,10 @@ function wall(t: number, tz: string): number[] {
 export function zonedTime(y: number, mo: number, d: number, h: number, mi: number, s: number, tz: string): Date | null {
   const want = Date.UTC(y, mo - 1, d, h, mi, s);
   const offset = (t: number) => { const w = wall(t, tz); return Date.UTC(w[0], w[1] - 1, w[2], w[3], w[4], w[5]) - t; };
-  const candidates = [want - offset(want), want - offset(want - offset(want))].sort((a, b) => a - b);
+  // The zone's offset a day before and a day after: every instant that reads as this wall time uses one of them
+  // (shared/social-queue.ts zonedTime does the same). Earliest first, so a repeated hour is its first occurrence
+  // in every zone — reading the offset only at `want` found the second one east of UTC.
+  const candidates = [...new Set([offset(want - 86_400_000), offset(want), offset(want + 86_400_000)])].map((o) => want - o).sort((a, b) => a - b);
   for (const t of candidates) {
     const w = wall(t, tz);
     if (Date.UTC(w[0], w[1] - 1, w[2], w[3], w[4], w[5]) === want) return new Date(t);

@@ -37,3 +37,13 @@ export async function requireSocialFeature(userId: number, feature: keyof Social
   const refusal = socialFeatureRefusal(socialOnlyPlan(await planFeatureDeps.entitlements(userId)), feature);
   if (refusal) throw new SocialError(refusal, 403);
 }
+
+/**
+ * Which product a notification about this account's posts speaks for: "social" when its social publishing comes
+ * only from a ConstructHUB Social plan (it bought and signs in on the social host), otherwise undefined — the
+ * main site, as before. Never throws: a notification is not lost over a failed lookup.
+ */
+export async function socialNotificationSite(userId: number): Promise<"social" | undefined> {
+  try { return socialOnlyPlan(await planFeatureDeps.entitlements(userId)) ? "social" : undefined; }
+  catch { return undefined; }
+}

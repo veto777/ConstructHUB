@@ -488,6 +488,26 @@ export function jwtClaims(token: string): { sub?: string; exp?: number; aud?: st
 }
 const jwtExpiry = (token: string, fallbackSec: number): Date => { const e = Number(jwtClaims(token).exp); return e > 0 ? new Date(e * 1000) : new Date(netDeps.now() + fallbackSec * 1000); };
 
+/**
+ * A server we reach because a customer's handle or DID document named it (a self-hosted PDS, its sign-in server, a
+ * did:web host) must resolve only to public addresses before we talk to it — the check the Mastodon path makes for
+ * a typed server. Bluesky's own fixed hosts are not customer-chosen and are not looked up here.
+ */
+const BLUESKY_FIXED_HOSTS: ReadonlySet<string> = new Set(["bsky.social", "video.bsky.app", "plc.directory", "public.api.bsky.app"]);
+export const blueskyDns = { check: (host: string) => new Promise<void>((resolve, reject) => lookup(host, { all: true }, (err, addresses) => {
+  if (err || !addresses.length) reject(new SocialError("That Bluesky account's server didn't answer; try again", 502));
+  else if (addresses.some((a) => !publicIP(a.address))) reject(new SocialError("That Bluesky account's server is not on the public internet, so it can't be used here", 400));
+  else resolve();
+})) };
+/** Throws (SocialError) unless `url` is https on a host that resolves only to public addresses. */
+export async function blueskyPublicUrl(url: string): Promise<void> {
+  let u: URL;
+  try { u = new URL(url); } catch { throw new SocialError("Bluesky gave an address that can't be used", 502); }
+  if (u.protocol !== "https:") throw new SocialError("Bluesky gave an address that can't be used", 502);
+  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!BLUESKY_FIXED_HOSTS.has(host)) await blueskyDns.check(host);
+}
+
 /** One XRPC call. Bluesky's errors come as { error, message }; expired or revoked sessions ask to reconnect. */
 async function atp(base: string, nsid: string, init: { method?: string; bearer?: string; json?: unknown; body?: Uint8Array; contentType?: string; query?: Record<string, string> } = {}): Promise<any> {
   const headers: Record<string, string> = {};
@@ -496,6 +516,7 @@ async function atp(base: string, nsid: string, init: { method?: string; bearer?:
   else if (init.body) { headers["Content-Type"] = init.contentType ?? "application/octet-stream"; body = init.body as BodyInit; }
   if (init.bearer) headers.Authorization = `Bearer ${init.bearer}`;
   const url = `${base.replace(/\/$/, "")}/xrpc/${nsid}${init.query ? `?${q(init.query)}` : ""}`;
+  await blueskyPublicUrl(url);
   let r: Response;
   try { r = await netDeps.http(url, { method: init.method ?? (body ? "POST" : "GET"), headers, body, redirect: "error", signal: AbortSignal.timeout(60_000) }); }
   catch { throw new SocialError("Bluesky didn't answer; check the post before sending it again", 502); }
@@ -522,7 +543,7 @@ export async function blueskyPds(did: string): Promise<string> {
   try {
     const url = did.startsWith("did:plc:") ? `https://plc.directory/${encodeURIComponent(did)}`
       : did.startsWith("did:web:") ? `https://${did.slice("did:web:".length).split(":")[0]}/.well-known/did.json` : null;
-    if (url) { const r = await netDeps.http(url, { redirect: "error", signal: AbortSignal.timeout(20_000) }); if (r.ok) doc = await r.json().catch(() => null); }
+    if (url) { await blueskyPublicUrl(url); const r = await netDeps.http(url, { redirect: "error", signal: AbortSignal.timeout(20_000) }); if (r.ok) doc = await r.json().catch(() => null); }
   } catch { /* fall back to bsky.social */ }
   const svc = Array.isArray(doc?.service) ? doc.service.find((s: any) => s?.id === "#atproto_pds" || s?.type === "AtprotoPersonalDataServer") : null;
   const pds = typeof svc?.serviceEndpoint === "string" && /^https:\/\//.test(svc.serviceEndpoint) ? svc.serviceEndpoint.replace(/\/$/, "") : BLUESKY_DEFAULT_PDS;

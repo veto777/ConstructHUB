@@ -11,6 +11,8 @@ import type { Express } from "express";
 import { pool } from "./db";
 import { sendWithFallback } from "./email";
 import { pushSoon } from "./apns";
+import { SOCIAL_PRODUCT_NAME } from "@shared/social-plans";
+import { socialAccountBaseUrl } from "./account/billing-emails";
 
 import { NOTIFICATION_KINDS, type NotificationDefaults, type NotificationKind } from "./notification-kinds";
 export const KIND_DEFAULTS: Record<NotificationKind, NotificationDefaults> = NOTIFICATION_KINDS;
@@ -48,14 +50,40 @@ export async function channelsFor(userId: number, kind: NotificationKind) {
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
+/** Which product a notification email speaks for: ConstructHUB (the default) or ConstructHUB Social. */
+export type NotificationSite = "social";
+type NotificationMessage = { title: string; body?: string; link?: string; severity?: "info" | "warning" | "critical"; actionLabel?: string; actionUrl?: string };
+
+/**
+ * The email for a notification. Pure. With `site: "social"` (an account whose social publishing comes only from a
+ * ConstructHUB Social plan — it signs in on the social host and has no use for the main site) the email carries
+ * the product's name, its links go to the social host, the post's own page (`link`) is the button, and the footer
+ * points at the social host's Settings, where these emails are switched on and off. Without it: unchanged.
+ */
+export function notificationEmail(msg: NotificationMessage, site?: NotificationSite): { subject: string; text: string; html: string } {
+  const social = site === "social";
+  const brand = social ? SOCIAL_PRODUCT_NAME : "ConstructHUB";
+  const base = social ? socialAccountBaseUrl() : process.env.APP_URL || "https://constructhub.us";
+  const actionPath = msg.actionUrl ?? (social ? msg.link : undefined);
+  const actionLabel = msg.actionLabel || (social ? "Open your posts" : "");
+  const manage = social ? `${base}/settings` : `${base}/settings?tab=notifications`;
+  const manageLabel = social ? "Turn these emails on or off" : "Manage notifications";
+  const action = actionPath ? `<p><a href="${esc(base + actionPath)}" style="display:inline-block;background:#e0782f;color:#fff;padding:10px 16px;border-radius:6px;text-decoration:none">${esc(actionLabel || "Review in ConstructHUB")}</a></p>` : "";
+  return {
+    subject: `${brand}: ${msg.title}`,
+    text: `${msg.title}\n\n${msg.body ?? ""}${actionPath ? `\n\n${actionLabel || "Review"}: ${base}${actionPath}` : ""}\n\n${manageLabel}: ${manage}`,
+    html: `<div style="font-family:system-ui,sans-serif;max-width:560px"><h2 style="font-size:18px">${esc(msg.title)}</h2>${msg.body ? `<p>${esc(msg.body).replace(/\n/g, "<br>")}</p>` : ""}${action}<p style="color:#6b7280;font-size:12px">${manageLabel}: <a href="${esc(manage)}">${esc(social ? manage : `${base}/settings`)}</a></p></div>`,
+  };
+}
+
 /**
  * Send a notification on the channels the user has on for its kind. Returns what happened on each, so a caller that
  * must not lose an email can try it again (`only: "email"` sends the email alone — no second bell entry). Existing
  * callers that ignore the result behave exactly as before.
  */
 export async function notifyUser(userId: number, kind: NotificationKind,
-  msg: { title: string; body?: string; link?: string; severity?: "info" | "warning" | "critical"; actionLabel?: string; actionUrl?: string },
-  opts: { only?: "email" } = {}): Promise<{ inApp: boolean; email: "sent" | "failed" | "off" | "no_address" }> {
+  msg: NotificationMessage,
+  opts: { only?: "email"; site?: NotificationSite } = {}): Promise<{ inApp: boolean; email: "sent" | "failed" | "off" | "no_address" }> {
   const ch = await channelsFor(userId, kind);
   let email: "sent" | "failed" | "off" | "no_address" = ch.email ? "no_address" : "off";
   if (ch.inApp && opts.only !== "email") {
@@ -67,12 +95,8 @@ export async function notifyUser(userId: number, kind: NotificationKind,
   if (ch.email) {
     const { rows: [u] } = await pool.query("SELECT email FROM users WHERE id=$1", [userId]);
     if (u?.email) {
-      const base = process.env.APP_URL || "https://constructhub.us";
-      const action = msg.actionUrl ? `<p><a href="${esc(base + msg.actionUrl)}" style="display:inline-block;background:#e0782f;color:#fff;padding:10px 16px;border-radius:6px;text-decoration:none">${esc(msg.actionLabel || "Review in ConstructHUB")}</a></p>` : "";
       await sendWithFallback({
-        to: u.email, subject: `ConstructHUB: ${msg.title}`,
-        text: `${msg.title}\n\n${msg.body ?? ""}${msg.actionUrl ? `\n\n${msg.actionLabel || "Review"}: ${base}${msg.actionUrl}` : ""}\n\nManage notifications: ${base}/settings?tab=notifications`,
-        html: `<div style="font-family:system-ui,sans-serif;max-width:560px"><h2 style="font-size:18px">${esc(msg.title)}</h2>${msg.body ? `<p>${esc(msg.body).replace(/\n/g, "<br>")}</p>` : ""}${action}<p style="color:#6b7280;font-size:12px">Manage notifications: <a href="${esc(base)}/settings?tab=notifications">${esc(base)}/settings</a></p></div>`,
+        to: u.email, ...notificationEmail(msg, opts.site),
       }).then(() => { email = "sent"; }, (e: any) => { email = "failed"; console.error("[notify] email failed:", e?.message); });
     }
   }

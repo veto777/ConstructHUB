@@ -16,6 +16,7 @@ import { postSchema } from "../../shared/social";
 const NOW = Date.parse("2026-11-14T12:00:00Z");
 const NY = "America/New_York";
 
+import { zonedTime as queueZonedTime } from "@shared/social-queue";
 describe("reading a CSV file", () => {
   it("handles quotes, doubled quotes, commas and line breaks inside a value, CRLF and a BOM", () => {
     expect(parseCsv('﻿text,when\r\n"Hello, world","2026-12-01 09:00"\r\n"She said ""hi""\nand left",\r\n\r\nplain,x\n')).toEqual([
@@ -73,6 +74,26 @@ describe("dates and timezones", () => {
     expect(iso("2027-03-14 02:30")).toMatch(/doesn’t exist in America\/New_York/);
     expect(zonedTime(2027, 3, 14, 3, 30, 0, NY)?.toISOString()).toBe("2027-03-14T07:30:00.000Z");
     expect(zonedTime(2027, 11, 7, 1, 30, 0, NY)?.toISOString()).toBe("2027-11-07T05:30:00.000Z"); // the first 1:30 (EDT)
+  });
+  it("takes the first of a repeated hour east of UTC too, and still refuses the skipped hour there", () => {
+    // Europe/Berlin, 25 Oct 2026: 02:00–02:59 happens twice (CEST, UTC+2, then CET, UTC+1).
+    expect(zonedTime(2026, 10, 25, 2, 30, 0, "Europe/Berlin")?.toISOString()).toBe("2026-10-25T00:30:00.000Z");   // the first (CEST)
+    expect(zonedTime(2026, 10, 25, 1, 30, 0, "Europe/Berlin")?.toISOString()).toBe("2026-10-24T23:30:00.000Z");   // before the change
+    expect(zonedTime(2026, 10, 25, 3, 0, 0, "Europe/Berlin")?.toISOString()).toBe("2026-10-25T02:00:00.000Z");    // after it (CET)
+    expect(zonedTime(2027, 3, 28, 2, 30, 0, "Europe/Berlin")).toBeNull();                                         // skipped in spring
+    expect(zonedTime(2027, 3, 28, 3, 30, 0, "Europe/Berlin")?.toISOString()).toBe("2027-03-28T01:30:00.000Z");
+    // Southern hemisphere, far east: Australia/Sydney, 4 Apr 2027: 02:00–02:59 twice (UTC+11, then UTC+10).
+    expect(zonedTime(2027, 4, 4, 2, 30, 0, "Australia/Sydney")?.toISOString()).toBe("2027-04-03T15:30:00.000Z");
+    expect(zonedTime(2026, 10, 4, 2, 30, 0, "Australia/Sydney")).toBeNull();
+    // A half-hour change (Australia/Lord_Howe, 4 Apr 2027: 01:30–01:59 twice, UTC+11 then UTC+10:30).
+    expect(zonedTime(2027, 4, 4, 1, 45, 0, "Australia/Lord_Howe")?.toISOString()).toBe("2027-04-03T14:45:00.000Z");
+    // Zones with no change, either side of UTC, and an ordinary day.
+    expect(zonedTime(2026, 12, 1, 9, 30, 0, "Asia/Kolkata")?.toISOString()).toBe("2026-12-01T04:00:00.000Z");
+    expect(zonedTime(2026, 12, 1, 9, 30, 0, "UTC")?.toISOString()).toBe("2026-12-01T09:30:00.000Z");
+    expect(zonedTime(2026, 12, 1, 9, 30, 0, NY)?.toISOString()).toBe("2026-12-01T14:30:00.000Z");
+    // The import and the queue (shared/social-queue.ts) agree on the repeated hour.
+    for (const [tz, y, mo, d, h, mi] of [["Europe/Berlin", 2026, 10, 25, 2, 30], [NY, 2027, 11, 7, 1, 30], ["Australia/Sydney", 2027, 4, 4, 2, 30]] as const)
+      expect(zonedTime(y, mo, d, h, mi, 0, tz)?.getTime(), tz).toBe(queueZonedTime({ year: y, month: mo, day: d, hour: h, minute: mi }, tz).getTime());
   });
 });
 

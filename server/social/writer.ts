@@ -38,6 +38,8 @@ export const writerDeps = {
   fetchPage: fetchSourcePage,
   takeBudget: takeSocialAiBudget,
   takeComposerBudget: takeSocialComposerBudget,
+  /** How many brands the account has (the composer's account-wide allowance is the plan's number for each). */
+  brandCount: async (userId: number): Promise<number> => (await pool.query("SELECT count(*)::int n FROM business_locations WHERE user_id=$1", [userId])).rows[0]?.n ?? 1,
   /** The account's ConstructHUB Social plan in force, or null (a main-site account keeps the shared daily budget). */
   socialPlan: async (userId: number): Promise<SocialPlanKey | null> => socialSubscriptionStateOf(await socialSubscriptionRow(userId)).plan,
 };
@@ -82,7 +84,7 @@ async function spend(userId: number, businessId: number | null, brand: Brand) {
   if (!writerDeps.configured()) throw socialMisconfigured("Writing help is not set up on this server yet.");
   const plan = await writerDeps.socialPlan(userId);
   const took = plan
-    ? await writerDeps.takeComposerBudget(userId, businessId, SOCIAL_WRITING_HELP_DAILY[plan])
+    ? await writerDeps.takeComposerBudget(userId, businessId, SOCIAL_WRITING_HELP_DAILY[plan], await writerDeps.brandCount(userId))
     : await writerDeps.takeBudget(userId, businessId, brand.dailyBudget);
   if (took !== "ok") throw new SocialError(plan && took === "business" ? PLAN_BUDGET_MESSAGE : BUDGET_MESSAGE[took], 429);
 }
