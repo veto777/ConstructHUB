@@ -321,7 +321,7 @@ export function socialWelcomeEmail(input: { displayName: string | null; email: s
       "Here's how to get going:",
     ],
     steps: [
-      { text: "Add your brand — its name, logo and colors.", url: `${base}/brands` },
+      { text: "Add your brand — its name and what the business does.", url: `${base}/brands` },
       { text: "Connect your social accounts — Facebook, Instagram and more.", url: `${base}/social-media/accounts` },
       { text: "Publish your first post — write it once and it goes out everywhere.", url: `${base}/social-media/compose` },
     ],
@@ -330,7 +330,7 @@ export function socialWelcomeEmail(input: { displayName: string | null; email: s
       { label: "Plans & billing", url: `${base}/plans` },
       { label: "Settings", url: `${base}/settings` },
     ],
-    note: "Every invoice, receipt and plan change is emailed to this address and kept under Plans.",
+    note: "Your plan, card and invoices are under Settings.",
     follow: SOCIAL_LINKS.map((link) => ({ label: link.name, url: link.url })),
   });
   return { subject, html, text };

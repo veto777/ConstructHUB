@@ -124,7 +124,13 @@ async function agencySeat(userId: number): Promise<boolean> {
     const { pool } = await import("./db");
     const { teamEntitled } = await import("./agency/access");
     const { rows } = await pool.query("SELECT user_id FROM agency_members WHERE member_id=$1 AND user_id<>$1 ORDER BY user_id LIMIT 20", [userId]);
-    for (const r of rows) if (await teamEntitled(Number(r.user_id), userId)) return true;
+    // The owner's seats must come with the platform: a ConstructHUB Social Agency plan has team seats too, and a
+    // seat there opens the social product only, never the platform's data tools (see the file header).
+    const { getEntitlements } = await import("./entitlements");
+    for (const r of rows) {
+      const owner = Number(r.user_id);
+      if ((await teamEntitled(owner, userId)) && ownPlatformAccess(await getEntitlements(owner))) return true;
+    }
     return false;
   } catch (err) {
     // No agency tables (a fresh database) means no seats.

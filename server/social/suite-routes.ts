@@ -11,6 +11,7 @@ import { addToQueue, movePost, queueView, saveQueueSchedule } from "./queue";
 import { analytics, inbox, inboxSeen, inboxUnread } from "./analytics";
 
 type Route = (method: "get" | "post" | "put" | "delete", path: string, fn: (req: Request, res: Response, id: number, businessId: number | null) => Promise<any>) => void;
+import { requireSocialFeature } from "./plan-features";
 const one = (v: unknown) => (typeof v === "string" ? v : undefined);
 const zone = z.string().max(80).refine((v) => { try { new Intl.DateTimeFormat("en", { timeZone: v }); return true; } catch { return false; } }).catch("UTC");
 
@@ -21,9 +22,10 @@ export function registerSuiteRoutes(route: Route, publicPost: (post: any) => any
     const q = z.object({ from: z.string().datetime({ offset: true }).optional(), days: z.coerce.number().int().min(1).max(60).default(7) }).parse({ from: one(req.query.from), days: one(req.query.days) });
     res.json(await queueView(id, business(businessId), { from: q.from ? new Date(q.from) : undefined, days: q.days }));
   });
-  route("put", "/queue", async (req, res, id, businessId) => res.json({ schedule: await saveQueueSchedule(id, business(businessId), req.body) }));
+  route("put", "/queue", async (req, res, id, businessId) => { await requireSocialFeature(id, "queue"); res.json({ schedule: await saveQueueSchedule(id, business(businessId), req.body) }); });
   // New post → "Add to queue": the post takes the next free time of the schedule.
   route("post", "/queue/add", async (req, res, id, businessId) => {
+    await requireSocialFeature(id, "queue");
     const out = await addToQueue(id, business(businessId), req.body);
     res.status(201).json({ posts: out.posts.map(publicPost), scheduledTime: out.scheduledTime });
   });

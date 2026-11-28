@@ -30,13 +30,13 @@ export const resetMetricsJob = () => { lastRun = 0; running = false; };
 
 const int = (v: number | null) => (v === null ? null : Math.max(0, Math.min(Math.round(v), 2_147_483_647)));
 const posted = "COALESCE(p.scheduled_at,p.created_at)";
-/** The posts whose numbers are due, newest first. */
+/** The posts whose numbers are due: never-read first, then the one read longest ago (every post gets its turn however many there are), newest first among equals. */
 export const METRICS_DUE_SQL = `SELECT p.id,p.user_id,p.business_id,p.submission_id,p.payload->'post'->'content'->>'platform' AS platform FROM social_posts p
   WHERE p.state='published' AND p.submission_id LIKE 'nat\\_%' AND NOT (p.payload->'post'->'content'->>'platform' = ANY($1::text[]))
     AND (p.metrics_checked_at IS NULL OR p.metrics_checked_at<now()-make_interval(hours => $2::int))
     AND (${posted}>now()-make_interval(days => $3::int) OR (p.metrics_checked_at IS NULL AND ${posted}>now()-make_interval(days => $4::int)))
     AND ($6::int IS NULL OR p.user_id=$6)
-  ORDER BY ${posted} DESC LIMIT $5`;
+  ORDER BY p.metrics_checked_at ASC NULLS FIRST, ${posted} DESC LIMIT $5`;
 
 /** Store what a network answered for one post: today's row, and the comment count the Inbox reads. */
 export async function saveMetrics(postId: string, s: PostStats) {

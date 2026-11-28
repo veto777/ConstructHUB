@@ -28,13 +28,14 @@ import { appReturnBaseUrl } from "../site-context";
 import { getEntitlements } from "../entitlements";
 import { forgetDashboard } from "../dashboard/cache";
 import { forgetPlatformAccess } from "../platform-access-cache";
-import { ACCESS_STATUSES, PLANS } from "@shared/plans";
+import { ACCESS_STATUSES, PLANS, UNLIMITED } from "@shared/plans";
 import {
   SOCIAL_PLANS, SOCIAL_PLAN_KEYS, SOCIAL_TRIAL_DAYS, SOCIAL_COMPARISON, SOCIAL_PRODUCT_NAME, isSocialPlanKey, socialPlanBullets,
   type SocialPlanKey,
 } from "@shared/social-plans";
 import { socialBillingSchemaReady, socialSubscriptionRow, type SocialSubscriptionRow } from "./subscription-store";
 import { connectedAccountCount } from "./account-cap";
+import { socialFeatureRefusal, socialOnlyPlan } from "./plan-features";
 
 export const SOCIAL_PRODUCT = "social";
 export const SOCIAL_CHECKOUT_TYPE = "social";
@@ -221,8 +222,29 @@ export async function socialAccess(userId: number) {
       writing: ent.modules.autoPosts,
       team: ent.modules.agencyWorkspace,
       api: (ent.allowances?.apiUnitsPerMonth ?? 0) !== 0,
+      /** The posting schedule and queue, and posting to many brands at once (off only on a social plan without them). */
+      queue: !socialFeatureRefusal(socialOnlyPlan(ent), "queue"),
+      bulk: !socialFeatureRefusal(socialOnlyPlan(ent), "bulk"),
     },
   };
+}
+
+/**
+ * Why the account cannot move to `plan` right now (it uses more brands or connected accounts than that plan
+ * covers), or null when it fits. Only an account whose social publishing comes from its social plan is held to it.
+ */
+export function socialPlanFit(plan: SocialPlanKey, access: { via: string | null; brands: { used: number }; accounts: { used: number } }): string | null {
+  if (access.via !== "social") return null;
+  const { limits, name } = SOCIAL_PLANS[plan];
+  const over: string[] = [];
+  if (limits.brands !== UNLIMITED && access.brands.used > limits.brands) {
+    over.push(`${access.brands.used} brands (${name} covers ${limits.brands})`);
+  }
+  if (limits.connectedAccounts !== UNLIMITED && access.accounts.used > limits.connectedAccounts) {
+    over.push(`${access.accounts.used} connected accounts (${name} covers ${limits.connectedAccounts})`);
+  }
+  if (!over.length) return null;
+  return `You have ${over.join(" and ")}. Remove the extra ones first, then change to ${name}.`;
 }
 
 export function registerSocialBillingRoutes(app: Express, deps: SocialBillingDeps) {
@@ -316,6 +338,16 @@ export function registerSocialBillingRoutes(app: Express, deps: SocialBillingDep
         }
         const current = describeSocialSubscription(sub);
         if (current.plan === order.plan) return { changed: false, subscription: socialSubscriptionSummary(row) };
+
+        // A smaller plan must fit what the account already uses: limits are checked when something is added, so
+        // without this a downgrade would keep every brand and account running at the lower price.
+        // A subscription waiting on a payment grants nothing right now (via is null and its accounts are not
+        // counted), but it is still a social plan being changed: hold it to the same limits.
+        const access = await socialAccess(user.id);
+        const fit = socialPlanFit(order.plan, access.via === null
+          ? { via: "social", brands: access.brands, accounts: { used: await connectedAccountCount(user.id) } }
+          : access);
+        if (fit) throw new BillingRequestError(409, fit, "over_plan_limits");
 
         const price = await resolvePriceId(stripe, socialPlanPriceSpec(order.plan));
         const updated = await stripe.subscriptions.update(sub.id, {

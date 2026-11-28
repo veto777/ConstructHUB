@@ -194,3 +194,23 @@ describe("the subscription summary", () => {
     expect(ddl).toContain("user_id integer NOT NULL UNIQUE");
   });
 });
+
+describe("socialPlanFit (a downgrade must fit what the account uses)", () => {
+  const access = (brands: number, accounts: number, via: string | null = "social") => ({ via, brands: { used: brands }, accounts: { used: accounts } });
+  it("lets a change through when the usage fits, and any change to Agency", async () => {
+    const { socialPlanFit } = await import("./billing");
+    expect(socialPlanFit("starter", access(1, 25))).toBeNull();
+    expect(socialPlanFit("pro", access(5, 100))).toBeNull();
+    expect(socialPlanFit("agency", access(400, 9000))).toBeNull();
+  });
+  it("refuses a smaller plan and says what to remove", async () => {
+    const { socialPlanFit } = await import("./billing");
+    expect(socialPlanFit("starter", access(40, 300))).toBe("You have 40 brands (Starter covers 1) and 300 connected accounts (Starter covers 25). Remove the extra ones first, then change to Starter.");
+    expect(socialPlanFit("pro", access(6, 10))).toBe("You have 6 brands (Pro covers 5). Remove the extra ones first, then change to Pro.");
+  });
+  it("does not hold an account to the social plan when its access comes from a platform plan or admin", async () => {
+    const { socialPlanFit } = await import("./billing");
+    expect(socialPlanFit("starter", access(40, 300, "platform"))).toBeNull();
+    expect(socialPlanFit("starter", access(40, 300, "admin"))).toBeNull();
+  });
+});

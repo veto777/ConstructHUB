@@ -51,6 +51,7 @@ import { claimOAuthState, handOffOAuthState, requestWithPending, type OAuthState
 import { accountCapMessage, assertAccountRoom, connectedAccountCount, trimOverCap } from "./account-cap";
 import { getEntitlements } from "../entitlements";
 import { tenantFor } from "./outstand";
+import { requireSocialFeature } from "./plan-features";
 // Curated, field-specific messages. Raw Zod text is never echoed; custom
 // refinements (written for people) pass through as-is.
 const fieldMessages: Record<string, string> = {
@@ -180,7 +181,7 @@ export function registerSocialRoutes(
     if (["settings", "generate"].includes((req.body as any)?.kind)) return requireModule("autoPosts")(req, res, next);
     next();
   };
-  route("post", "/bulk", async(req,res,id)=>res.status(202).json(await enqueueBulk(id,req.body)), [autoPostsForBulk]);
+  route("post", "/bulk", async(req,res,id)=>{ await requireSocialFeature(id, "bulk"); res.status(202).json(await enqueueBulk(id,req.body)); }, [autoPostsForBulk]);
   route("get", "/bulk", async(req,res,id)=>{
     const q=pageInput.parse(req.query||{});
     const {rows}=await pool.query(`SELECT j.id,j.business_id,j.request_id,j.kind,j.state,j.error,l.business_name FROM social_bulk_jobs j
