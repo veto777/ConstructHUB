@@ -9,6 +9,7 @@
  * A time is on the schedule's own timezone clock; the Calendar around it shows the browser's, so every time here is
  * formatted from its instant, never from the "HH:MM" text, except inside the panel, which says its timezone.
  */
+import { isSocialSite } from "@/lib/site";
 import { useSocialAccount } from "@/social-site/use-social-account";
 import { SOCIAL_PLANS, socialPlanForFeature, socialPriceLabel } from "@shared/social-plans";
 import { useEffect, useState } from "react";
@@ -55,7 +56,7 @@ export function PostingSchedulePanel(props: { businessId: number; /** The networ
         <h2 className="text-base font-semibold">Posting schedule</h2>
         <p className="mt-1 text-muted-foreground">
           Set the times your posts go out each week and add posts to the queue without picking a time. This comes with the {needed.name} plan ({socialPriceLabel(needed.key)} a month).{" "}
-          <a className="font-medium text-primary underline-offset-2 hover:underline" href="/plans" data-testid="link-queue-upgrade">Change plan</a>
+          {isSocialSite() && <a className="font-medium text-primary underline-offset-2 hover:underline" href="/plans" data-testid="link-queue-upgrade">Change plan</a>}
         </p>
       </section>
     );

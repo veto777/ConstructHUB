@@ -797,7 +797,9 @@ export async function workerUser(
     for (const p of posts) {
       // A scheduled post that is more than a day late was held back (the plan was paused or had ended, or
       // publishing was down): it is not sent out of date. It shows as failed, and Retry sends it if still wanted.
-      if (p.state === "queued" && p.due_at && Date.now() - new Date(p.due_at).getTime() > STALE_POST_MS) {
+      // Measured from the later of its due time and its last change: approving a draft or moving a post back to
+      // the queue keeps an old due time on purpose ("sends at once"), and that is not a held-back post.
+      if (p.state === "queued" && p.due_at && Date.now() - Math.max(new Date(p.due_at).getTime(), new Date(p.updated_at ?? 0).getTime()) > STALE_POST_MS) {
         const said = "Not sent: its scheduled time passed more than a day ago while posting was paused. Send it again if you still want it.";
         await c.query("UPDATE social_posts SET state='failed',error=$2,updated_at=now() WHERE id=$1 AND state='queued'", [p.id, said]);
         await postLog(p, "post.failed", "error", said);

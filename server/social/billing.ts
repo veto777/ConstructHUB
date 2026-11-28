@@ -341,7 +341,12 @@ export function registerSocialBillingRoutes(app: Express, deps: SocialBillingDep
 
         // A smaller plan must fit what the account already uses: limits are checked when something is added, so
         // without this a downgrade would keep every brand and account running at the lower price.
-        const fit = socialPlanFit(order.plan, await socialAccess(user.id));
+        // A subscription waiting on a payment grants nothing right now (via is null and its accounts are not
+        // counted), but it is still a social plan being changed: hold it to the same limits.
+        const access = await socialAccess(user.id);
+        const fit = socialPlanFit(order.plan, access.via === null
+          ? { via: "social", brands: access.brands, accounts: { used: await connectedAccountCount(user.id) } }
+          : access);
         if (fit) throw new BillingRequestError(409, fit, "over_plan_limits");
 
         const price = await resolvePriceId(stripe, socialPlanPriceSpec(order.plan));
