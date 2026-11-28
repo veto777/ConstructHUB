@@ -12,6 +12,7 @@ import { BTN_OUTLINE, BTN_PRIMARY, CARD, FIELD, Note, Section, SocialPage, TEXT_
 import { limitLabel, openSocialBillingPortal, type SocialAccount } from "./use-social-account";
 
 const ApiKeysPanel = lazyPage(() => import("@/pages/settings/api/api-keys-panel"));
+const WebhooksPanel = lazyPage(() => import("@/components/social-webhooks").then((m) => ({ default: m.WebhooksPanel })));
 
 type Me = SocialNavUser & { companyName?: string | null };
 const day = (d: string | null | undefined) => (d ? new Date(d).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }) : "");
@@ -118,6 +119,12 @@ export default function SocialSettingsPage({ user, account, onSignOut }: { user:
         {account?.access.features.api && (
           <Block title="API keys" testId="social-settings-api">
             <div className="g-surface app-surface text-foreground"><Suspense fallback={<p className="text-mkt-muted">Loading…</p>}><ApiKeysPanel docsHref={mainSiteUrl("/developers")} /></Suspense></div>
+          </Block>
+        )}
+        {account?.access.features.api && (
+          <Block title="Webhooks" testId="social-settings-webhooks">
+            <p className="text-mkt-ink-soft">Have your own system told when a post is published, fails or is scheduled, or when an account needs reconnecting.</p>
+            <div className="g-surface app-surface text-foreground" id="webhooks"><Suspense fallback={<p className="text-mkt-muted">Loading…</p>}><WebhooksPanel docsHref={mainSiteUrl("/developers#webhooks")} /></Suspense></div>
           </Block>
         )}
       </Section>

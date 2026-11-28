@@ -655,7 +655,12 @@ function SocialWorkbench({ view, accountId, businessId, all, draftEdits, onEditD
         body: { filename: file.name },
         success: false,
       });
-      const put = await fetch(r.presignedUrl, {
+      // Our own upload route is served by every host of the app: use it on the host the page is on. On
+      // social.<domain> the address the server gives (the primary host) is another origin, where the browser
+      // sends no session and the PUT is refused.
+      const given = new URL(r.presignedUrl, window.location.origin);
+      const uploadUrl = given.pathname.startsWith("/api/social/native/upload/") ? `${given.pathname}${given.search}` : r.presignedUrl;
+      const put = await fetch(uploadUrl, {
         method: "PUT",
         body: file,
         headers: { "Content-Type": r.contentType || file.type || "application/octet-stream" },

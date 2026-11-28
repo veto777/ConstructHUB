@@ -9,6 +9,8 @@
  * A time is on the schedule's own timezone clock; the Calendar around it shows the browser's, so every time here is
  * formatted from its instant, never from the "HH:MM" text, except inside the panel, which says its timezone.
  */
+import { useSocialAccount } from "@/social-site/use-social-account";
+import { SOCIAL_PLANS, socialPlanForFeature, socialPriceLabel } from "@shared/social-plans";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
@@ -43,7 +45,25 @@ export function useSocialQueue(businessId: number | null, opts: { from?: string;
   });
 }
 
-export function PostingSchedulePanel({ businessId, platforms }: { businessId: number; /** The networks of the connected accounts: what a time can be kept for. */ platforms: string[] }) {
+/** The posting schedule, or — on a ConstructHUB Social plan without it — what plan it comes with. */
+export function PostingSchedulePanel(props: { businessId: number; /** The networks of the connected accounts: what a time can be kept for. */ platforms: string[] }) {
+  const account = useSocialAccount();
+  if (account.data?.access.features.queue === false) {
+    const needed = SOCIAL_PLANS[socialPlanForFeature("queue")];
+    return (
+      <section className="rounded-lg border border-border bg-card p-4 text-sm" data-testid="social-posting-schedule-plan">
+        <h2 className="text-base font-semibold">Posting schedule</h2>
+        <p className="mt-1 text-muted-foreground">
+          Set the times your posts go out each week and add posts to the queue without picking a time. This comes with the {needed.name} plan ({socialPriceLabel(needed.key)} a month).{" "}
+          <a className="font-medium text-primary underline-offset-2 hover:underline" href="/plans" data-testid="link-queue-upgrade">Change plan</a>
+        </p>
+      </section>
+    );
+  }
+  return <PostingScheduleEditor {...props} />;
+}
+
+function PostingScheduleEditor({ businessId, platforms }: { businessId: number; platforms: string[] }) {
   const { toast } = useToast();
   const queue = useSocialQueue(businessId);
   const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;

@@ -20,7 +20,7 @@ export type SocialAccount = {
     paused: boolean;
     brands: { used: number; limit: number };
     accounts: { used: number; limit: number };
-    features: { writing: boolean; team: boolean; api: boolean };
+    features: { writing: boolean; team: boolean; api: boolean; queue?: boolean; bulk?: boolean };
   };
 };
 

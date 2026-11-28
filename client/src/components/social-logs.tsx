@@ -4,6 +4,7 @@
  * failed with the network's own sentence, an account connected or asking to be reconnected, a comment answered.
  * Filters for status and network, a search, and "Load more" for older lines (kept 90 days).
  */
+import { isSocialSite } from "@/lib/site";
 import { useEffect, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { apiErrorMessage, apiRequest } from "@/lib/queryClient";
@@ -131,7 +132,7 @@ export function SocialLogs({ businessId, all }: { businessId: number | null; all
         )}
         {/* For developers: the same events, sent to their own server (Settings → API → Webhooks). */}
         <p className="text-sm text-muted-foreground" data-testid="text-logs-webhooks">
-          Want your own system told when a post is published or fails? <a className="g-link" href="/settings/api?api=webhooks" data-testid="link-logs-webhooks">Set up webhooks</a>
+          Want your own system told when a post is published or fails? <a className="g-link" href={isSocialSite() ? "/settings#webhooks" : "/settings/api?api=webhooks"} data-testid="link-logs-webhooks">Set up webhooks</a>
         </p>
       </div>
     </section>

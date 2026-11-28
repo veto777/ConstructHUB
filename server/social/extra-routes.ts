@@ -13,6 +13,7 @@ import { z } from "zod";
 import { requireModule, sendPlanRequired } from "../entitlements";
 import { SocialError } from "./client";
 import { brandVoiceState, editText, previewSource, repurpose, saveBrandVoice, writePost } from "./writer";
+import { requireSocialFeature } from "./plan-features";
 import { IMPORT_MAX_BYTES, IMPORT_TEMPLATE, brandTimezone, importPosts, readImport, validTimezone } from "./import-csv";
 import { WebhookPlanRequired, createEndpoint, deleteEndpoint, installWebhookEmitter, listDeliveries, listEndpoints, rotateSecret, sendTestEvent, updateEndpoint } from "./webhooks";
 
@@ -50,7 +51,10 @@ export function registerSocialExtras(route: SocialRoute) {
     const read = readImport(body.csv, body.timezone ?? (await brandTimezone(id, business(businessId))));
     res.json({ ...read, valid: read.rows.filter((r) => !r.errors.length).length, invalid: read.rows.filter((r) => r.errors.length).length });
   });
-  route("post", "/import", async (req, res, id, businessId) => res.status(201).json(await importPosts(id, business(businessId), req.body)));
+  route("post", "/import", async (req, res, id, businessId) => {
+    if ((req.body as any)?.mode === "queue") await requireSocialFeature(id, "queue");
+    res.status(201).json(await importPosts(id, business(businessId), req.body));
+  });
 
   route("get", "/webhooks", async (_req, res, id) => res.json(await listEndpoints(id)));
   route("get", "/webhooks/deliveries", async (_req, res, id) => res.json(await listDeliveries(id)));
