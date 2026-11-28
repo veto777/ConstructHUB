@@ -1,7 +1,8 @@
 /** Bluesky "Sign in with Bluesky" (AT Protocol OAuth, DPoP): client metadata, discovery, PAR, token, refresh, publish. */
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { webcrypto } from "node:crypto";
-import { netDeps } from "./native-nets";
+import { netDeps, blueskyDns, blueskyPublicUrl } from "./native-nets";
+import { SocialError } from "./client";
 import {
   blueskyOauthConfigured, blueskyClientId, blueskyClientMetadata, blueskyJwks,
   blueskyAuthorizeUrl, blueskyExchange, blueskyOauthRefresh, blueskyOauthPublish, oauthNeedsRefresh, newDpopKey,
@@ -9,11 +10,12 @@ import {
 
 const ok = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
 const seg = (jwt: string, i: number) => JSON.parse(Buffer.from(jwt.split(".")[i], "base64url").toString("utf8"));
-const realHttp = netDeps.http, realMedia = netDeps.mediaHttp, realSleep = netDeps.sleep, realNow = netDeps.now;
-afterEach(() => { netDeps.http = realHttp; netDeps.mediaHttp = realMedia; netDeps.sleep = realSleep; netDeps.now = realNow; });
+const realHttp = netDeps.http, realMedia = netDeps.mediaHttp, realSleep = netDeps.sleep, realNow = netDeps.now, realDns = blueskyDns.check;
+afterEach(() => { blueskyDns.check = realDns; netDeps.http = realHttp; netDeps.mediaHttp = realMedia; netDeps.sleep = realSleep; netDeps.now = realNow; });
 
 function fake(answer: (url: URL, body: any, init: any) => unknown) {
   const calls: { url: URL; body: any; init: any }[] = [];
+  blueskyDns.check = async () => {};   // the fake servers have no DNS; the check itself is tested below
   netDeps.http = (async (u: any, init: any) => {
     const url = new URL(String(u));
     const raw = init?.body;
@@ -130,5 +132,41 @@ describe("Bluesky OAuth — sign-in, token, refresh, publish", () => {
     expect(proof.ath).toMatch(/^[\w-]{20,}$/);                   // SHA-256 of the access token binds the proof to it
     expect(create[1].body.record).toMatchObject({ $type: "app.bsky.feed.post", text: "New roof #Roofing https://constructhub.us" });
     expect(create[1].body.record.facets.map((f: any) => f.features[0].$type)).toEqual(["app.bsky.richtext.facet#tag", "app.bsky.richtext.facet#link"]);
+  });
+});
+
+describe("Bluesky OAuth — servers named by a customer's DID document must be on the public internet", () => {
+  beforeAll(() => TEST_JWK.set());
+  const privateHost = (bad: string) => { blueskyDns.check = async (host) => { if (host === bad) throw new SocialError("not public", 400); }; };
+
+  it("the real check refuses private, loopback, link-local and non-https addresses, and does not look up Bluesky's own hosts", async () => {
+    for (const url of ["https://127.0.0.1/x", "https://10.0.0.5/.well-known/oauth-protected-resource", "https://192.168.1.10/", "https://169.254.169.254/latest/meta-data", "https://[::1]/token"])
+      await expect(blueskyPublicUrl(url), url).rejects.toMatchObject({ status: 400 });
+    await expect(blueskyPublicUrl("http://pds.example.com/x")).rejects.toBeInstanceOf(SocialError);
+    await expect(blueskyPublicUrl("not a url")).rejects.toBeInstanceOf(SocialError);
+    await expect(blueskyPublicUrl("https://8.8.8.8/x")).resolves.toBeUndefined();
+    blueskyDns.check = async () => { throw new Error("looked up a fixed host"); };
+    for (const url of ["https://bsky.social/xrpc/x", "https://video.bsky.app/xrpc/y", "https://plc.directory/did:plc:abc"]) await expect(blueskyPublicUrl(url)).resolves.toBeUndefined();
+  });
+
+  it("a PDS on a private address is never fetched", async () => {
+    const calls = bsky({ [`plc.directory/${encodeURIComponent(DID)}`]: () => ({ service: [{ id: "#atproto_pds", serviceEndpoint: "https://pds.internal.example" }] }) });
+    netDeps.now = () => realNow() + 2 * 86_400_000;   // past the PDS cache from earlier tests
+    privateHost("pds.internal.example");
+    await expect(blueskyAuthorizeUrl("roofer.bsky.social")).rejects.toMatchObject({ status: 400 });
+    expect(calls.some((c) => c.url.host === "pds.internal.example")).toBe(false);
+  });
+
+  it("a sign-in server on a private address, or one whose endpoints are, is never fetched", async () => {
+    let calls = bsky({ "pds.example.com/.well-known/oauth-protected-resource": () => ({ authorization_servers: ["https://auth.internal.example"] }) });
+    netDeps.now = () => realNow() + 4 * 86_400_000;
+    privateHost("auth.internal.example");
+    await expect(blueskyAuthorizeUrl("roofer.bsky.social")).rejects.toMatchObject({ status: 400 });
+    expect(calls.some((c) => c.url.host === "auth.internal.example")).toBe(false);
+
+    calls = bsky({ "auth.example.com/.well-known/oauth-authorization-server": () => ({ issuer: "https://auth.example.com", authorization_endpoint: "https://auth.example.com/authorize", token_endpoint: "https://auth.example.com/token", pushed_authorization_request_endpoint: "https://par.internal.example/par" }) });
+    privateHost("par.internal.example");
+    await expect(blueskyAuthorizeUrl("roofer.bsky.social")).rejects.toMatchObject({ status: 400 });
+    expect(calls.some((c) => c.url.host === "par.internal.example")).toBe(false);
   });
 });

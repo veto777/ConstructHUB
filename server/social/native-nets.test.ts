@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { pool } from "../db";
 import { decryptToken } from "../gbp/token-crypto";
 import { deletePost } from "./insights";
-import { creatorInfoFrom, netAuthUrl, netConfigured, netDeps, netExchange, netPublish, netRefresh, netRedirect, xDelete, needsRefresh, netScopes, threadsPlan, tiktokCreatorInfo, tiktokPlan, blueskyLogin, blueskyPlan, blueskyLength, blueskyFacets, blueskyImage, blueskyDelete, netRead, pinterestPlan, pinterestBoards, pinterestDelete, pinterestCover } from "./native-nets";
+import { blueskyDns, creatorInfoFrom, netAuthUrl, netConfigured, netDeps, netExchange, netPublish, netRefresh, netRedirect, xDelete, needsRefresh, netScopes, threadsPlan, tiktokCreatorInfo, tiktokPlan, blueskyLogin, blueskyPlan, blueskyLength, blueskyFacets, blueskyImage, blueskyDelete, netRead, pinterestPlan, pinterestBoards, pinterestDelete, pinterestCover } from "./native-nets";
 import { NativeClient, ensureNativeSchema, nativeNetConnect, nativeNetworks, newOAuthState, oauthStateMatches, removeNativeAccounts } from "./native";
 
 import { createHash } from "node:crypto";
@@ -21,11 +21,12 @@ const ENV = {
   SOCIAL_THREADS_APP_ID: "1094264793301989", SOCIAL_THREADS_APP_SECRET: "th-secret-0123456789abcdef",
   SOCIAL_TIKTOK_CLIENT_KEY: "awtiktokkey", SOCIAL_TIKTOK_CLIENT_SECRET: "tt-secret-0123456789abcdef",
 } as any;
-const realHttp = netDeps.http;
-afterEach(() => { netDeps.http = realHttp; netDeps.env = () => process.env; netDeps.now = () => Date.now(); });
+const realHttp = netDeps.http, realBlueskyDns = blueskyDns.check;
+afterEach(() => { blueskyDns.check = realBlueskyDns; netDeps.http = realHttp; netDeps.env = () => process.env; netDeps.now = () => Date.now(); });
 function fake(answer: (url: URL, body: any, init: any) => unknown) {
   const calls: { url: URL; body: any; init: any }[] = [];
   netDeps.env = () => ENV;
+  blueskyDns.check = async () => {};   // the fake PDS has no DNS (the check is tested in bluesky-oauth.test.ts)
   netDeps.http = (async (u: any, init: any) => {
     const url = new URL(String(u));
     const raw = init?.body;
