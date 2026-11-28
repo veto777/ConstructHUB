@@ -25,7 +25,7 @@ describe("bot firewall", () => {
       "Mozilla/5.0 (compatible; YandexBot/3.0)", "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.1 Safari/605.1.15 (Applebot/0.1)",
       "Twitterbot/1.0", "LinkedInBot/1.0", "SomeTool/1.0",
     ];
-    for (const ua of bots) expect(classifyRequest("/", ua), ua).toBe("bot");
+    for (const ua of bots) expect(classifyRequest("/permits", ua), ua).toBe("bot");
   });
   it("Meta's ad crawler may read pages (ad review), never the API, and can be switched off", () => {
     const meta = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
@@ -68,4 +68,19 @@ it("public tutorial media is open to the social networks' fetchers", () => {
   expect(classifyRequest("/api/files/social/a8132d899a79405ba0bb6c2888be5eaa/media.jpg", "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)")).toBe("machine");
   expect(classifyRequest("/api/files/other/a8132d899a79405ba0bb6c2888be5eaa/media.jpg", "facebookexternalhit/1.1")).toBe("bot");
   expect(classifyRequest("/api/tutorials", "curl/8.5.0")).toBe("bot");
+});
+
+it("serves the app-review pages to any fetcher, and every page to TikTok's, but never the API", () => {
+  for (const path of ["/", "/privacy", "/terms", "/data-deletion"]) {
+    expect(classifyRequest(path, "python-requests/2.31")).toBe("review");
+    expect(classifyRequest(path, "")).toBe("review");
+    expect(classifyRequest(path, "Mozilla/5.0 (compatible; Bytespider; spider-feedback@bytedance.com)")).toBe("review");
+    expect(classifyRequest(path, "python-requests/2.31", { allowAppReview: false })).toBe("bot");
+  }
+  expect(classifyRequest("/", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36")).toBe("human");
+  expect(classifyRequest("/pricing", "TikTokSpider/1.0")).toBe("review");
+  expect(classifyRequest("/pricing", "python-requests/2.31")).toBe("bot");
+  expect(classifyRequest("/permits", "curl/8.5")).toBe("bot");
+  expect(classifyRequest("/api/permits", "TikTokSpider/1.0")).toBe("bot");
+  expect(classifyRequest("/api/auth/user", "python-requests/2.31")).toBe("bot");
 });
