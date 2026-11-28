@@ -392,6 +392,34 @@ export function trialEndingEmail(facts: SubscriptionFacts, baseUrl: string): Ema
   return { subject, html, text };
 }
 
+/**
+ * The same notice for a ConstructHUB Social trial (its own subscription, sold on the social host): the product's
+ * name, its price, and where to cancel there. `baseUrl` is the social host's origin.
+ */
+export function socialTrialEndingEmail(input: { planName: string; monthlyCents: number; currency: string; trialEnd: Date | null }, baseUrl: string): EmailMessage {
+  const base = baseUrl.replace(/\/+$/, "");
+  const ends = dateWords(input.trialEnd) ?? "soon";
+  const price = money(input.monthlyCents, input.currency);
+  const subject = `Your ${SOCIAL_PRODUCT_NAME} trial ends ${ends}`;
+  const { html, text } = emailLayout({
+    baseUrl: base,
+    brand: SOCIAL_PRODUCT_NAME,
+    title: subject,
+    intro: [
+      `Your free trial of the ${input.planName} plan ends on ${ends}. On that day the card on file is charged ${price} for the first month, and your scheduled posts keep going out.`,
+      "Nothing to do if you want to keep it. To stop before the charge, open Settings and choose \u201cCard, invoices and cancelling\u201d. Cancel before the trial ends and you pay nothing.",
+    ],
+    rows: [
+      ["Plan", `${SOCIAL_PRODUCT_NAME} ${input.planName}, billed monthly`],
+      ["Trial ends", ends],
+      ["First charge", `${price} on ${ends}`],
+    ],
+    cta: { label: "Open Settings", url: `${base}/settings` },
+    note: "This is the one notice before the first charge.",
+  });
+  return { subject, html, text };
+}
+
 export function receiptEmail(invoice: InvoiceFacts, baseUrl: string): EmailMessage {
   const base = baseUrl.replace(/\/+$/, "");
   const label = invoice.number ? `Receipt ${invoice.number}` : "Receipt";
