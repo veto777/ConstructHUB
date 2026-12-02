@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { isSameTerms } from "@shared/terms-dedupe";
 import { amountDueCents, hasPayInFull, previewEstimatePage, totalsFromBases, sumLineBases, PAY_IN_FULL_CODE } from "@shared/estimate-totals";
 import { effectiveOffer, bundleRuleOf, SCOPE_CATEGORY_LABEL, type BundleRule, type ScopeCategory } from "@shared/scope-category";
@@ -456,6 +457,14 @@ export default function PublicEstimatePage() {
   // never for a contractor preview (that's not client behaviour).
   // The CRM's Print button opens the preview with ?print=1: open the print
   // dialog once the bid has rendered. Only a preview grant gets here unlocked.
+  // On paper the discount offers print opened — a closed "click here" toggle
+  // is no use to anyone holding the page.
+  useEffect(() => {
+    if (!data?.preview) return;
+    const open = () => flushSync(() => setDiscountsOpen(true));
+    window.addEventListener("beforeprint", open);
+    return () => window.removeEventListener("beforeprint", open);
+  }, [data?.preview]);
   const autoPrinted = useRef(false);
   useEffect(() => {
     if (!data?.preview || autoPrinted.current) return;
@@ -1408,7 +1417,7 @@ export default function PublicEstimatePage() {
                     : "More of your home, done at the same time."}
                 </CardDescription>
                 {count > 0 && (
-                  <Button variant={discountsOpen ? "secondary" : "default"} className="mt-3 w-full sm:w-auto h-11 justify-between gap-3"
+                  <Button variant={discountsOpen ? "secondary" : "default"} className="mt-3 w-full sm:w-auto h-11 justify-between gap-3 print-hide"
                     aria-expanded={discountsOpen} aria-controls="discounts-body"
                     onClick={() => setDiscountsOpen(!discountsOpen)}
                     data-track="discounts_open" data-track-detail={discountsOpen ? "close" : "open"}
