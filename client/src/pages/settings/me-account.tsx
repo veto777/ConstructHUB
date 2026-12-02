@@ -706,7 +706,7 @@ function BetaAccessSection({ user }: { user: SettingsUser | undefined }) {
   const { toast } = useToast();
   const [betaCode, setBetaCode] = useState("");
   // 1–1000 days (owner, 2026-10-02), typed or picked; the server checks the same bounds.
-  const [trialDaysText, setTrialDaysText] = useState("7");
+  const [trialDaysText, setTrialDaysText] = useState("14");
   const trialDays = /^\d+$/.test(trialDaysText.trim()) ? Number(trialDaysText.trim()) : NaN;
   const trialDaysOk = validGrantDays(trialDays);
   const [unlimited, setUnlimited] = useState(false);

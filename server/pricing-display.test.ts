@@ -173,7 +173,7 @@ describe("pricing display: comparison tables (shared/plan-matrix.ts)", () => {
     expect(crmByKey.clientTexting.cells).toEqual({
       crm_basic: false, crm_essentials: "The texting add-on", crm_max: "1 number included", crm_elite: "3 numbers included",
     });
-    expect(crmByKey.trial.cells.crm_basic).toBe("7 days");
+    expect(crmByKey.trial.cells.crm_basic).toBe("14 days");
     // The platform matrix has no CRM rows — the CRM is its own product.
     expect(byKey.seats).toBeUndefined();
   });

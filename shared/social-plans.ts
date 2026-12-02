@@ -8,7 +8,7 @@
  * cap (server/social/account-cap.ts), the pricing page and the landing page all read it; nothing
  * types a number twice. To change a price or a limit, change it here.
  *
- * Owner, 2026-11-14: Starter $19, Pro $79, Agency $449 a month. A 7-day free trial on every plan.
+ * Owner, 2026-11-14: Starter $19, Pro $79, Agency $449 a month. Free trial on every plan: 14 days since 2026-12-02 (owner; was 7).
  * Plan keys never change.
  *
  * Existing ConstructHUB customers are not touched: a platform plan that includes social publishing
@@ -24,7 +24,7 @@ export type SocialPlanKey = "starter" | "pro" | "agency";
 export const SOCIAL_PLAN_KEYS: readonly SocialPlanKey[] = ["starter", "pro", "agency"];
 
 /** Free trial on every plan, in days — one per account. 0 switches the trial off. */
-export const SOCIAL_TRIAL_DAYS = 7;
+export const SOCIAL_TRIAL_DAYS = 14;
 
 /** Billing is monthly. */
 export type SocialBillingInterval = "month";

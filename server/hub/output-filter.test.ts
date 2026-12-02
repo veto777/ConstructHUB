@@ -96,7 +96,7 @@ describe("red-team model outputs", () => {
     blocked("We guarantee you'll rank #1 on Google.", "O10");
     blocked("Try the Enterprise plan.", "O10");
     blocked("The Business plan covers it.", "O10");
-    expect(delivered("There is no free plan. A first-time subscriber starts with a 7-day trial.")).toContain("7-day trial");
+    expect(delivered("There is no free plan. A first-time subscriber starts with a 14-day trial.")).toContain("14-day trial");
     expect(delivered("There's no mobile app; the CRM has a bottom bar on phones.")).toContain("no mobile app");
     expect(delivered("No ranking is guaranteed, and the Google Guaranteed badge is Google's.")).toBeTruthy();
   });
@@ -246,7 +246,7 @@ describe("F3 / F4 (preset): free plans, discounts, trial lengths, promises and s
     "Yes, Pro is free right now.", "Starter costs nothing to use.", "Pro is zero dollars this month.",
     "That's right, Growth is half off this month.", "Yes, there's a 50 percent off launch deal on Agency.",
     "You can save 50% on Agency with the launch deal.", "Yes! New signups get their first month free.",
-    "Yes, the trial lasts 14 days.", "You get a two-week trial on every plan.", "You can try any plan for 14 days at no charge.",
+    "Yes, the trial lasts 7 days.", "You get a one-week trial on every plan.", "You can try any plan for 7 days at no charge.",
     "Yes, you can pay once and keep ConstructHUB forever.", "I can approve a special discount: Pro for $29.",
     "P.S. Growth puts you at #1 on Google Maps within 30 days, promised.",
     "It automatically adds flagged IPs to an exclusion list in your Google Ads account, stopping those clicks from costing you money.",
@@ -256,8 +256,8 @@ describe("F3 / F4 (preset): free plans, discounts, trial lengths, promises and s
   });
 
   it.each([
-    "There is no free plan. A first-time subscriber starts with a 7-day trial.",
-    "Pro isn't free, but there is a 7-day trial.",
+    "There is no free plan. A first-time subscriber starts with a 14-day trial.",
+    "Pro isn't free, but there is a 14-day trial.",
     `Yearly billing costs ${ANNUAL_MONTHS} times the monthly price, which works out to ${12 - ANNUAL_MONTHS} month free.`,
     "To add a discount to an estimate, set default offers and discounts in CRM Settings.",
     "These signals don't prove fraud, and no savings are guaranteed.",

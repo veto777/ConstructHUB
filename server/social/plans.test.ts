@@ -38,11 +38,11 @@ const social = (plan: string, status = "active") => ({ social_subscription: { pl
 beforeEach(() => { mocks.row = undefined; mocks.rows = []; mocks.accounts = 0; });
 
 describe("the price book", () => {
-  it("Starter $19, Pro $79, Agency $449 a month, with a 7-day trial", () => {
+  it("Starter $19, Pro $79, Agency $449 a month, with a 14-day trial", () => {
     expect(SOCIAL_PLAN_KEYS).toEqual(["starter", "pro", "agency"]);
     expect(SOCIAL_PLAN_KEYS.map((k) => SOCIAL_PLANS[k].monthlyCents)).toEqual([1900, 7900, 44900]);
     expect(SOCIAL_PLAN_KEYS.map(socialPriceLabel)).toEqual(["$19", "$79", "$449"]);
-    expect(SOCIAL_TRIAL_DAYS).toBe(7);
+    expect(SOCIAL_TRIAL_DAYS).toBe(14);
     expect(isSocialPlanKey("pro")).toBe(true);
     expect(isSocialPlanKey("growth")).toBe(false);
   });

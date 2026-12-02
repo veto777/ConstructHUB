@@ -21,7 +21,7 @@ export type PurchaseReview = {
   product: string;
   /** "$79/mo", already formatted. */
   price: string;
-  /** e.g. "7-day free trial for a first CRM subscription. Cancel any time." */
+  /** e.g. "14-day free trial for a first CRM subscription. Cancel any time." */
   note?: string;
   /** One line set apart above the lists (the founding member offer while it is open). */
   highlight?: string;

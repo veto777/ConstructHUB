@@ -9,7 +9,7 @@ import {
 import { Check } from "lucide-react";
 import { BTN_OUTLINE, BTN_PRIMARY, CARD, YesNo } from "./chrome";
 
-/** "Free for 7 days, then $19 a month." — or just the price when the trial is off or already used. */
+/** "Free for 14 days, then $19 a month." — or just the price when the trial is off or already used. */
 export const trialLine = (plan: SocialPlanKey, trial = SOCIAL_TRIAL_DAYS > 0): string =>
   trial ? `Free for ${SOCIAL_TRIAL_DAYS} days, then ${socialPriceLabel(plan)} a month.` : `${socialPriceLabel(plan)} a month.`;
 
