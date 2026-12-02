@@ -1349,6 +1349,9 @@ export function registerCrmPortalRoutes(app: Express, getDevUser: GetUser): void
     const ctx = await requireOrg(req, res, user.id);
     if (!ctx) return;
     if (!requirePermission(res, ctx, "manageEstimates")) return;
+    // The preview (and the print it allows) is the full priced bid — a
+    // price-blind seat can't mint one, same as the invoice preview below.
+    if (!requirePermission(res, ctx, "seePrices")) return;
     if (!previewSecret()) return res.status(503).json({ message: "Preview is not configured on this server." });
 
     const [est] = await db.select().from(crmEstimates)

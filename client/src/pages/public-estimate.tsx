@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { isSameTerms } from "@shared/terms-dedupe";
 import { amountDueCents, hasPayInFull, previewEstimatePage, totalsFromBases, sumLineBases, PAY_IN_FULL_CODE } from "@shared/estimate-totals";
 import { effectiveOffer, bundleRuleOf, SCOPE_CATEGORY_LABEL, type BundleRule, type ScopeCategory } from "@shared/scope-category";
@@ -14,7 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
-import { CheckCircle2, XCircle, Loader2, AlertTriangle, Phone, Mail, Globe, ShieldCheck, BadgePercent, ChevronDown, Sparkles } from "lucide-react";
+import { CheckCircle2, XCircle, Loader2, AlertTriangle, Phone, Mail, Globe, ShieldCheck, BadgePercent, ChevronDown, Sparkles, Printer } from "lucide-react";
 import { StatusPill, ErrorCard, statusTone } from "@/components/crm-ui";
 import { useEngagementTracker } from "@/components/engagement-tracker";
 import { PrintLockdown } from "@/components/print-lockdown";
@@ -333,6 +334,24 @@ function ShareEstimateCard({ token }: { token: string }) {
 /** Sticky top brand bar in the org's chosen base colour (black by default,
  *  white optional — Settings → Company theme). Logos ride on a white chip
  *  when the base is dark so any logo stays legible. */
+/** Print rules for the contractor preview — the only place a bid may be
+ *  printed. Hides the on-screen chrome (preview banner, fixed bars) and lets
+ *  the brand bar scroll so it prints once at the top, not on every page. */
+function PrintAllowedStyles(): JSX.Element {
+  return (
+    <style>{`
+      .print-only { display: none; }
+      @media print {
+        .print-hide, [data-testid="estimate-breadcrumb"], [data-testid="upsell-card"] { display: none !important; }
+        .print-only { display: block !important; }
+        [data-testid="estimate-brandbar"] { position: static !important; }
+        [data-testid="public-estimate-root"], [data-testid="estimate-terms-root"] { background: #fff !important; padding-bottom: 0 !important; }
+        * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      }
+    `}</style>
+  );
+}
+
 function BrandBar({ company }: { company: any }) {
   const dark = (company?.theme?.base ?? "black") === "black";
   return (
@@ -436,6 +455,24 @@ export default function PublicEstimatePage() {
 
   // Engagement heartbeat — starts only once the document has loaded, and
   // never for a contractor preview (that's not client behaviour).
+  // The CRM's Print button opens the preview with ?print=1: open the print
+  // dialog once the bid has rendered. Only a preview grant gets here unlocked.
+  // On paper the discount offers print opened — a closed "click here" toggle
+  // is no use to anyone holding the page.
+  useEffect(() => {
+    if (!data?.preview) return;
+    const open = () => flushSync(() => setDiscountsOpen(true));
+    window.addEventListener("beforeprint", open);
+    return () => window.removeEventListener("beforeprint", open);
+  }, [data?.preview]);
+  const autoPrinted = useRef(false);
+  useEffect(() => {
+    if (!data?.preview || autoPrinted.current) return;
+    if (new URLSearchParams(window.location.search).get("print") !== "1") return;
+    autoPrinted.current = true;
+    const t = setTimeout(() => window.print(), 1500);
+    return () => clearTimeout(t);
+  }, [data?.preview]);
   useEngagementTracker("estimate", token, !!data && !data?.preview,
     new URLSearchParams(window.location.search).get("terms") === "1" ? "terms" : "estimate");
 
@@ -605,7 +642,7 @@ export default function PublicEstimatePage() {
     const backHref = `/e/${token}${previewGrant ? `?preview=${encodeURIComponent(previewGrant)}` : ""}`;
     return (
       <main className="min-h-screen bg-muted/40" style={orgThemeStyle(company?.theme)} data-testid="estimate-terms-root" data-track-section="terms">
-        <PrintLockdown />
+        {preview ? <PrintAllowedStyles /> : <PrintLockdown />}
         <BrandBar company={company} />
         <div className="max-w-3xl mx-auto px-4 py-8 space-y-6">
           <a href={backHref} className="text-sm text-primary hover:underline" data-testid="link-back-to-estimate" data-track="back_to_estimate">
@@ -780,7 +817,9 @@ export default function PublicEstimatePage() {
   return (
     <main className={`min-h-screen bg-muted/40 ${canRespond ? "pb-24" : ""}`}
       style={themeStyle} data-testid="public-estimate-root">
-      <PrintLockdown />
+      {/* Printing is off for the client; only a contractor preview (a server-checked
+          staff grant) may print or save the bid as a PDF. */}
+      {preview ? <PrintAllowedStyles /> : <PrintLockdown />}
       {/* HCP-style brand bar — the contractor's logo on their chosen base. */}
       <BrandBar company={company} />
       <div className="max-w-5xl mx-auto space-y-5 py-6 px-3 sm:py-8 sm:px-4">
@@ -814,10 +853,18 @@ export default function PublicEstimatePage() {
             first thing on the bid, above the scopes and the line items. */}
         <BidHeadlineBanner headline={company.bidHeadline} hasWarranty={!!company.warrantyText} />
         {preview && (
-          <Card className="border-amber-500/50 bg-amber-500/5" data-testid="preview-banner">
+          <Card className="border-amber-500/50 bg-amber-500/5 print-hide" data-testid="preview-banner">
             <CardContent className="p-4 text-sm text-center">
               <span className="font-medium">Contractor preview</span> — this is what your client
               sees when they open the estimate link. Approving and paying are disabled here.
+              <div className="mt-3">
+                <Button size="sm" variant="outline" onClick={() => window.print()} data-testid="button-print-estimate">
+                  <Printer className="h-4 w-4 mr-2" /> Print / Save as PDF
+                </Button>
+                <div className="mt-1.5 text-xs text-muted-foreground">
+                  Only you can print from here. Your client's link still has printing turned off.
+                </div>
+              </div>
             </CardContent>
           </Card>
         )}
@@ -1359,7 +1406,7 @@ export default function PublicEstimatePage() {
             );
           };
           return (
-            <Card className="shadow-md" data-testid="discounts-section" data-track-section="discounts">
+            <Card className={`shadow-md ${count > 0 ? "" : "print-hide"}`} data-testid="discounts-section" data-track-section="discounts">
               <CardHeader className="pb-3">
                 <CardTitle className="text-lg flex items-center gap-2">
                   <BadgePercent className="h-5 w-5 text-primary" /> {count > 0 ? "Discounts" : "Add to your project"}
@@ -1370,7 +1417,7 @@ export default function PublicEstimatePage() {
                     : "More of your home, done at the same time."}
                 </CardDescription>
                 {count > 0 && (
-                  <Button variant={discountsOpen ? "secondary" : "default"} className="mt-3 w-full sm:w-auto h-11 justify-between gap-3"
+                  <Button variant={discountsOpen ? "secondary" : "default"} className="mt-3 w-full sm:w-auto h-11 justify-between gap-3 print-hide"
                     aria-expanded={discountsOpen} aria-controls="discounts-body"
                     onClick={() => setDiscountsOpen(!discountsOpen)}
                     data-track="discounts_open" data-track-detail={discountsOpen ? "close" : "open"}
@@ -1672,7 +1719,24 @@ export default function PublicEstimatePage() {
           </Card>
         )}
 
-        <p className="text-center text-xs text-muted-foreground/70 pb-4">
+        {/* Paper only (contractor preview): the terms the page links to, so a
+            printed bid is complete on its own. */}
+        {preview && (company.termsAndConditions || e.termsText) && (
+          <div className="print-only space-y-3 pt-4" data-testid="print-terms">
+            <h2 className="text-xl font-bold">Terms and Conditions</h2>
+            {company.termsAndConditions && (
+              <p className="whitespace-pre-wrap text-xs leading-relaxed">{company.termsAndConditions}</p>
+            )}
+            {e.termsText && !isSameTerms(e.termsText, company.termsAndConditions) && (
+              <div>
+                <div className="font-medium text-sm mb-1">Terms specific to this estimate</div>
+                <p className="whitespace-pre-wrap text-xs leading-relaxed">{e.termsText}</p>
+              </div>
+            )}
+          </div>
+        )}
+
+        <p className="text-center text-xs text-muted-foreground/70 pb-4 print-hide">
           Private document — it opens only after verifying the email address it was sent to.
         </p>
       </div>

@@ -90,4 +90,41 @@ test.describe("engagement + expiry + print lockdown", () => {
 
     guards.assertClean("print lockdown");
   });
+
+  test("the contractor can print the bid from the CRM; the client's link stays locked", async ({ page }) => {
+    const guards = watchPage(page);
+    const { customerId, estimateId, token } = await makeEstimate(page);
+
+    // Staff side: the estimate page has a Print button, and the staff preview
+    // it opens prints the document (no lockdown notice, preview banner hidden).
+    await gotoCrm(page, `/crm/estimates/${estimateId}`);
+    await expect(page.getByTestId("button-print-estimate")).toBeVisible();
+    const mint = await page.request.post(`/api/crm/estimates/${estimateId}/preview-link`, { data: {} });
+    expect(mint.ok()).toBeTruthy();
+    const { url } = await mint.json();
+    await page.addInitScript(() => { (window as any).__printed = 0; window.print = () => { (window as any).__printed++; }; });
+    await gotoCrm(page, `${new URL(url).pathname}${new URL(url).search}&print=1`);
+    await expect(page.getByTestId("preview-banner")).toBeVisible();
+    await expect(page.getByTestId("button-print-estimate")).toBeVisible();
+    await expect(page.getByTestId("print-lockdown-notice")).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => (window as any).__printed), { timeout: 8000 }).toBe(1);
+    await page.emulateMedia({ media: "print" });
+    await expect(page.getByTestId("public-estimate-root")).toBeVisible();
+    await expect(page.getByTestId("preview-banner")).toBeHidden();
+    await page.emulateMedia({ media: "screen" });
+
+    // Client side: same document, ?print=1 added by hand — still locked, no
+    // print button, and the print dialog is never opened for them.
+    await grantClientSession(page, [customerId]);
+    await gotoCrm(page, `/e/${token}?print=1`);
+    await expect(page.getByTestId("input-signature")).toBeVisible();
+    await expect(page.getByTestId("button-print-estimate")).toHaveCount(0);
+    await page.waitForTimeout(2500);
+    expect(await page.evaluate(() => (window as any).__printed)).toBe(0);
+    await page.emulateMedia({ media: "print" });
+    await expect(page.locator("main")).toBeHidden();
+    await expect(page.getByTestId("print-lockdown-notice")).toBeVisible();
+
+    guards.assertClean("contractor print");
+  });
 });
