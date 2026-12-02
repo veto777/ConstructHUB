@@ -29,7 +29,7 @@ import { confirmAction } from "@/components/confirm-dialog";
 import { cn } from "@/lib/utils";
 import {
   ArrowLeft, CheckCircle2, ClipboardCopy, Clock, Eye, FileText, Loader2,
-  MailCheck, Pencil, Plus, Save, Send, Trash2, XCircle,
+  MailCheck, Pencil, Plus, Printer, Save, Send, Trash2, XCircle,
 } from "lucide-react";
 import { InterestBadge, useClientInterest } from "@/components/crm-interest-badge";
 
@@ -289,6 +289,14 @@ export default function CrmEstimateDetailPage() {
     onError: (err: any) => toast({ title: "Could not open preview", description: apiErrorMessage(err), variant: "destructive" }),
   });
 
+  // Print: the same staff-only preview, opened with the print dialog. The
+  // client's own link keeps printing turned off.
+  const printBid = useMutation({
+    mutationFn: async () => (await apiRequest("POST", `/api/crm/estimates/${id}/preview-link`, {})).json(),
+    onSuccess: (r: any) => { if (r.url) window.open(`${r.url}&print=1`, "_blank", "noopener"); },
+    onError: (err: any) => toast({ title: "Could not open the bid to print", description: apiErrorMessage(err), variant: "destructive" }),
+  });
+
   // "Send me a proof": the client's exact email, to the logged-in member only.
   const proof = useMutation({
     mutationFn: async () => (await apiRequest("POST", `/api/crm/estimates/${id}/send-proof`, {})).json(),
@@ -460,6 +468,13 @@ export default function CrmEstimateDetailPage() {
                 data-testid="button-preview-estimate">
                 {previewLink.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Eye className="h-4 w-4 mr-2" />}
                 Preview
+              </Button>
+            )}
+            {canEdit && !editing && (
+              <Button variant="outline" size="sm" onClick={() => printBid.mutate()} disabled={printBid.isPending}
+                data-testid="button-print-estimate" title="Print this bid or save it as a PDF. Only your team can; the client's link can't print.">
+                {printBid.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Printer className="h-4 w-4 mr-2" />}
+                Print
               </Button>
             )}
             {canEdit && !locked && !editing && (
