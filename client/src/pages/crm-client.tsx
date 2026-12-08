@@ -1713,7 +1713,8 @@ export default function CrmClientPage() {
             companyName={me?.org?.name ?? "us"} canEdit={canManageJobs} measured={!!stageTakeoff?.takeoffs?.length || !!stageTakeoff?.takeoff}
             canSeePrices={canSeePrices} canAttach={canManageCustomers} canText={canManageCustomers}
             celebrations={(me?.org?.customFields as any)?.celebrations !== false} flow={flow}
-            onSchedule={canManageJobs ? openSchedule : undefined} onScheduleBid={canManageJobs ? () => setBidOpen(true) : undefined} />
+            onSchedule={canManageJobs ? openSchedule : undefined} onScheduleBid={canManageJobs ? () => setBidOpen(true) : undefined}
+            onOpenEstimate={canEstimate && canSeePrices ? (id) => void openEstimateInPopup(id) : undefined} />
         </CardContent>
       </Card>
 

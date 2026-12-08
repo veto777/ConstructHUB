@@ -148,8 +148,9 @@ export function pickBid(appointments: StageAppointment[]): StageAppointment | nu
  * Under the tracker: the submitted bid (number, title, amount, when it went out, where it was written — HouseCall Pro
  * or here) and the signed contract: the file on its estimate (view), or Attach / Replace once the job is approved.
  */
-function SubmittedBid({ estimates, projectId, stage, canSeePrices, canAttach }: {
+function SubmittedBid({ estimates, projectId, stage, canSeePrices, canAttach, onOpenEstimate }: {
   estimates: SubmittedEstimate[]; projectId?: string | null; stage: JobStage | null; canSeePrices: boolean; canAttach: boolean;
+  onOpenEstimate?: (id: string) => void;
 }) {
   const { toast } = useToast();
   const e = pickSubmitted(estimates, projectId);
@@ -177,9 +178,20 @@ function SubmittedBid({ estimates, projectId, stage, canSeePrices, canAttach }: 
     <div className="mt-3 grid gap-2 rounded-lg border bg-muted/30 p-3 text-sm sm:grid-cols-2" data-testid="submitted-bid">
       <div className="min-w-0">
         <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{e.status === "approved" ? "Approved bid" : "Submitted bid"}</p>
-        <Link href={`/crm/estimates/${e.id}`} className="font-semibold text-primary hover:underline" data-testid="link-submitted-bid">
-          #{e.number} · {e.title}
-        </Link>
+        {/* A bid not yet approved opens in the client page's estimate popup for quick changes (owner 2026-12-08),
+            same rule as the Estimates list's Edit button; the full page stays one click away. */}
+        {onOpenEstimate && e.id && !e.approvedAt ? (
+          <>
+            <button type="button" onClick={() => onOpenEstimate(e.id!)} className="text-left font-semibold text-primary hover:underline" data-testid="link-submitted-bid">
+              #{e.number} · {e.title}
+            </button>
+            <Link href={`/crm/estimates/${e.id}`} className="ml-2 text-xs text-muted-foreground hover:text-foreground hover:underline" data-testid="link-submitted-bid-page">Full page</Link>
+          </>
+        ) : (
+          <Link href={`/crm/estimates/${e.id}`} className="font-semibold text-primary hover:underline" data-testid="link-submitted-bid">
+            #{e.number} · {e.title}
+          </Link>
+        )}
         <p className="text-xs text-muted-foreground">
           {[amount != null ? money(amount) : null,
             e.status === "approved" ? `approved ${day(e.approvedAt)}${e.signatureName ? ` by ${e.signatureName}` : ""}` : e.sentAt ? `sent ${day(e.sentAt)}` : null,
@@ -450,8 +462,10 @@ function PunchListBlock({ projectId, customerId, canEdit, onClosedOut, onScopes 
  */
 export function JobStageControl({
   customer, estimates, projects, appointments = [], companyName, canEdit, measured = false, canSeePrices = false, canAttach = false,
-  celebrations = true, flow = DEFAULT_JOB_FLOW, onSchedule, onScheduleBid, canText,
+  celebrations = true, flow = DEFAULT_JOB_FLOW, onSchedule, onScheduleBid, canText, onOpenEstimate,
 }: {
+  /** Opens a not-yet-approved bid in the client page's estimate popup. */
+  onOpenEstimate?: (id: string) => void;
   customer: { id: string; displayName: string; firstName?: string | null; phone?: string | null };
   estimates: SubmittedEstimate[];
   projects: { id: string; status?: string | null; name?: string | null; createdAt?: string | null; stageKey?: string | null }[];
@@ -593,7 +607,7 @@ export function JobStageControl({
         </div>
       )}
 
-      <SubmittedBid estimates={estimates} projectId={project?.id} stage={stage} canSeePrices={canSeePrices} canAttach={canAttach} />
+      <SubmittedBid estimates={estimates} projectId={project?.id} stage={stage} canSeePrices={canSeePrices} canAttach={canAttach} onOpenEstimate={onOpenEstimate} />
       {showPunch && <PunchListBlock projectId={project.id} customerId={customer.id} canEdit={canEdit} onClosedOut={celebrate} onScopes={setScopes} />}
 
       <Dialog open={closing} onOpenChange={setClosing}>
