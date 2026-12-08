@@ -1,3 +1,4 @@
+import { PricebookSaveAsDialog } from "@/components/pricebook-save-as-dialog";
 import { useEffect, useRef, useState } from "react";
 import { ClientSection, ClientSections, useClientPageLayout } from "@/components/client-page-layout";
 import { PricebookItemInput } from "@/components/pricebook-item-input";
@@ -1145,6 +1146,7 @@ export default function CrmClientPage() {
   const optIdsRef = useRef<{ main: string | null; extra: (string | null)[] }>({ main: null, extra: [] });
   optIdsRef.current = { main: tab0.id, extra: extraTabs.map((t) => t.id) };
   // autosavePayload keeps a priced line with no name as "Untitled item" — the totals counted it, so it is saved.
+  const [pbSaveAs, setPbSaveAs] = useState<{ id: string; name: string; fields: Record<string, unknown>; onSaved: (item: any) => void } | null>(null);
   const optionSetBody = () => ({
     options: extraTabs.length === 0 ? [] : [
       { id: tab0.id, name: tab0.name, cancelled: tab0.cancelled, items: autosavePayload({ ...draftSnapshot, items }).items },
@@ -1446,6 +1448,7 @@ export default function CrmClientPage() {
 
   return (
     <CrmPage>
+
       <Link href="/crm/clients">
         <Button variant="ghost" size="sm" className="-ml-2" data-testid="link-back-clients">
           <ArrowLeft className="h-4 w-4 mr-1" /> All clients
@@ -2116,6 +2119,14 @@ export default function CrmClientPage() {
                           <button type="button" className="text-primary hover:underline" data-testid={`button-update-pricebook-${idx}`}
                             onClick={async () => {
                               try {
+                                const source = await (await apiRequest("GET", `/api/crm/pricebook/items/${it.pricebookItemId}`)).json();
+                                if (source.item.isStock) {
+                                  setPbSaveAs({ id: it.pricebookItemId!, name: source.item.name, fields: { [it.listField!]: it.unitPriceCents },
+                                    onSaved: (saved) => setTabItems((cur) => cur.map((x, i) => i === idx
+                                      ? { ...x, pricebookItemId: saved.id, listPriceCents: it.unitPriceCents } : x)),
+                                  });
+                                  return;
+                                }
                                 await apiRequest("PATCH", `/api/crm/pricebook/items/${it.pricebookItemId}`, { [it.listField!]: it.unitPriceCents });
                                 setTabItems((cur) => cur.map((x, i) => i === idx ? { ...x, listPriceCents: it.unitPriceCents } : x));
                                 queryClient.invalidateQueries({ queryKey: ["/api/crm/pricebook/items"] });
@@ -2948,6 +2959,9 @@ export default function CrmClientPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {pbSaveAs && <PricebookSaveAsDialog itemId={pbSaveAs.id} originalName={pbSaveAs.name} fields={pbSaveAs.fields}
+        canChangeCompany={isOwner}
+        onCancel={() => setPbSaveAs(null)} onSaved={(saved, kind) => { pbSaveAs.onSaved(saved); setPbSaveAs(null); toast({ title: kind === "copy" ? "Saved to My templates" : "Company template updated" }); }} />}
     </CrmPage>
   );
 }

@@ -972,7 +972,8 @@ export async function ensureCrmSchema(): Promise<void> {
         SELECT id, org_id,
                ROW_NUMBER() OVER (PARTITION BY org_id ORDER BY created_at, id) AS rn
         FROM crm_pb_items
-        WHERE code IS NULL OR btrim(code) = ''
+        WHERE (code IS NULL OR btrim(code) = '')
+          AND NOT coalesce((to_jsonb(crm_pb_items)->>'is_stock')::boolean, false)
       )
       UPDATE crm_pb_items i
       SET code = (COALESCE(m.n, 0) + t.rn)::text
@@ -983,6 +984,18 @@ export async function ensureCrmSchema(): Promise<void> {
   } catch (e: any) {
     console.warn("[crm] sku backfill skipped:", e?.message || e);
   }
+  // A true default labels existing rows atomically; future hand-made items default to false.
+  // The column's presence is the migration marker, so restarts never relabel custom items.
+  await pool.query(`
+    DO $$ BEGIN
+      LOCK TABLE crm_pb_items IN ACCESS EXCLUSIVE MODE;
+      IF NOT EXISTS (SELECT 1 FROM pg_attribute
+        WHERE attrelid = 'crm_pb_items'::regclass AND attname = 'is_stock' AND NOT attisdropped) THEN
+        ALTER TABLE crm_pb_items ADD COLUMN is_stock boolean NOT NULL DEFAULT true;
+        ALTER TABLE crm_pb_items ALTER COLUMN is_stock SET DEFAULT false;
+      END IF;
+    END $$;
+  `);
   await ensurePaymentLedgerSchema();
 
   // JobCam (job-site photos/video): media, tags, uploads, share links, the

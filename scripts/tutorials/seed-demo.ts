@@ -499,7 +499,7 @@ async function main() {
   for (const it of [
     { key: "demo-pb-ext-repaint", code: "PT-EXT-SF", name: "Exterior repaint, per sq ft of wall", rate: 285, text: "Two coats on siding and trim, priced by the wall area on the measurement report." },
     { key: "demo-pb-ext-wash", code: "PT-WASH-SF", name: "Exterior wash and prep, per sq ft of wall", rate: 45, text: "Soft wash, scrape and spot-prime before paint, priced by wall area." },
-  ]) await q(`insert into crm_pb_items (id, org_id, category_id, code, name, description, unit, pricing_mode, rate_cents_per_sqft, sqft_metric) values ($1,$2,$3,$4,$5,$6,'sf','per_sqft',$7,'siding') on conflict (id) do nothing`,
+  ]) await q(`insert into crm_pb_items (id, org_id, category_id, code, name, description, unit, pricing_mode, rate_cents_per_sqft, sqft_metric, is_stock) values ($1,$2,$3,$4,$5,$6,'sf','per_sqft',$7,'siding',true) on conflict (id) do nothing`,
     [demoUuid(it.key), orgId, painting?.id ?? null, it.code, it.name, it.text, it.rate]);
 
   // ── Good / better / best: three options on one open estimate ───────────────────────────────────

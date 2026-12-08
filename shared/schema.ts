@@ -2781,6 +2781,7 @@ export const crmPbMaterials = pgTable("crm_pb_materials", {
 
 /** The assembly. One line on an estimate that expands into many. */
 export const crmPbItems = pgTable("crm_pb_items", {
+  isStock: boolean("is_stock").notNull().default(false),
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   orgId: varchar("org_id").notNull(),
   categoryId: varchar("category_id"),

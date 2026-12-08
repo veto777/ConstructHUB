@@ -142,7 +142,7 @@ async function seedTree(t: Tree, label: string, assignee: string) {
 type Need =
   | null                                   // any member of the org
   | CrmPermission                          // exactly this switch
-  | { any: readonly CrmPermission[] }      // any one of these
+  | { any: readonly CrmPermission[]; all?: readonly CrmPermission[] }      // any one of these
   | { all: readonly CrmPermission[] }      // every one of these
   | "owner";                               // the owner ROLE (never a switch)
 
@@ -173,6 +173,13 @@ const none = randomUUID();
 const jobcamManage = { any: ["manageJobs", "manageCustomers"] } as const;
 
 const ROUTES: RouteRow[] = [
+  // Existing bid/proof/receipt routes, included in the permission inventory.
+  R("POST", "/api/crm/bids", "manageJobs", { body: {} }),
+  R("POST", "/api/crm/bids/:id/confirm", "manageJobs", { path: () => `/api/crm/bids/${none}/confirm` }),
+  R("POST", "/api/crm/estimates/:id/send-proof", "manageEstimates", { path: (t) => `/api/crm/estimates/${t.estimate}/send-proof`, effect: true }),
+  R("GET", "/api/crm/estimates/:id/ledger", "seePrices", { path: (t) => `/api/crm/estimates/${t.estimate}/ledger`, scoped: true }),
+  R("GET", "/api/crm/payments/:id/receipt.html", "seePrices", { path: (t) => `/api/crm/payments/${t.payment}/receipt.html`, scoped: true }),
+  R("POST", "/api/crm/payments/:id/receipt/send", { all: ["seePrices"], any: ["takePayment", "manageInvoices"] }, { path: (t) => `/api/crm/payments/${t.payment}/receipt/send`, effect: true }),
   // Authenticated caller previews their own subscription; no org-role permission.
   R("POST", "/api/crm/billing/change-preview", null),
   // identity, org, team
@@ -422,6 +429,7 @@ const ROUTES: RouteRow[] = [
   R("GET", "/api/crm/pricebook/items", "seePrices"),
   R("POST", "/api/crm/pricebook/items", "managePriceBook", { body: { name: "" } }),
   R("GET", "/api/crm/pricebook/items/:id", "seePrices", { path: () => `/api/crm/pricebook/items/${pb.item}` }),
+  R("POST", "/api/crm/pricebook/items/:id/save-as", "managePriceBook", { path: () => `/api/crm/pricebook/items/${pb.item}/save-as`, body: { name: "" } }),
   R("PATCH", "/api/crm/pricebook/items/:id", "managePriceBook", { path: () => `/api/crm/pricebook/items/${pb.item}`, body: { name: "" } }),
   R("DELETE", "/api/crm/pricebook/items/:id", "managePriceBook", { path: () => `/api/crm/pricebook/items/${none}` }),
   R("POST", "/api/crm/pricebook/items/:id/accessories", "managePriceBook", { path: () => `/api/crm/pricebook/items/${pb.item}/accessories`, body: {} }),
@@ -531,7 +539,7 @@ function allowed(need: Need, role: CrmRole, perms: Record<CrmPermission, boolean
   if (need === null) return true;
   if (need === "owner") return role === "owner";
   if (typeof need === "string") return perms[need];
-  if ("any" in need) return need.any.some((p) => perms[p]);
+  if ("any" in need) return need.any.some((p) => perms[p]) && (need.all?.every((p) => perms[p]) ?? true);
   return need.all.every((p) => perms[p]);
 }
 
