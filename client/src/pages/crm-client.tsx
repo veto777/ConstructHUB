@@ -2959,7 +2959,8 @@ export default function CrmClientPage() {
         </DialogContent>
       </Dialog>
       {pbSaveAs && <PricebookSaveAsDialog itemId={pbSaveAs.id} originalName={pbSaveAs.name} fields={pbSaveAs.fields}
-        onCancel={() => setPbSaveAs(null)} onSaved={(saved) => { pbSaveAs.onSaved(saved); setPbSaveAs(null); toast({ title: "Saved to My templates" }); }} />}
+        canChangeCompany={isOwner}
+        onCancel={() => setPbSaveAs(null)} onSaved={(saved, kind) => { pbSaveAs.onSaved(saved); setPbSaveAs(null); toast({ title: kind === "copy" ? "Saved to My templates" : "Company template updated" }); }} />}
     </CrmPage>
   );
 }

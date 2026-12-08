@@ -1148,9 +1148,9 @@ export default function CrmPriceBookPage() {
         </DialogContent>
       </Dialog>
       {saveAsFields && dlg?.id && <PricebookSaveAsDialog itemId={dlg.id} originalName={dlg.originalName ?? dlg.form.name}
-        fields={saveAsFields} onCancel={() => setSaveAsFields(null)} onSaved={() => {
-          setSaveAsFields(null); setDlg(null); setTemplateList("my"); invalidate();
-          toast({ title: "Saved to My templates" });
+        fields={saveAsFields} canChangeCompany={me?.member?.role === "owner"} onCancel={() => setSaveAsFields(null)} onSaved={(_item, kind) => {
+          setSaveAsFields(null); setDlg(null); if (kind === "copy") setTemplateList("my"); invalidate();
+          toast({ title: kind === "copy" ? "Saved to My templates" : "Company template updated" });
         }} />}
     </CrmPage>
   );

@@ -644,7 +644,8 @@ export function registerCrmPriceBookRoutes(app: Express, getDevUser: GetUser): v
     const [cur] = await db.select().from(crmPbItems)
       .where(and(eq(crmPbItems.orgId, ctx.org.id), eq(crmPbItems.id, req.params.id))).limit(1);
     if (!cur) return res.status(404).json({ message: "Item not found" });
-    if (cur.isStock) return stockConflict(res);
+    // The company owner may change a company template for everyone, only when asking for it (?company=1, owner 2026-12-08).
+    if (cur.isStock && !(ctx.member.role === "owner" && req.query.company === "1")) return stockConflict(res);
     const p = itemSchema.partial().safeParse(req.body);
     if (!p.success) return res.status(400).json({ message: "Invalid item", issues: p.error.issues });
     // Validate the formulas before they can poison an estimate.
