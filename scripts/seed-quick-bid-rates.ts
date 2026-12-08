@@ -44,7 +44,7 @@ async function main() {
                then rate_cents_per_sqft else $3 end,
              custom_fields = coalesce(custom_fields, '{}'::jsonb) || $4::jsonb,
              updated_at = now()
-       where name = $1 and active = true
+       where name = $1 and active = true and is_stock = false
        returning id, org_id, name, pricing_mode, rate_cents_per_sqft, sqft_metric`,
       [
         f.name,

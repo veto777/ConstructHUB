@@ -413,6 +413,18 @@ export function registerCrmPriceBookRoutes(app: Express, getDevUser: GetUser): v
     res.json({ ok: true, updated: rows.length });
   });
 
+  const stockConflict = (res: any) => res.status(409).json({
+    code: "stock_template",
+    message: "This is a company template, so it stays as it is. Save your changes as a new template in My templates.",
+  });
+  const editableItem = async (orgId: string, id: string, res: any) => {
+    const [item] = await db.select().from(crmPbItems)
+      .where(and(eq(crmPbItems.orgId, orgId), eq(crmPbItems.id, id))).limit(1);
+    if (!item) { res.status(404).json({ message: "Item not found" }); return false; }
+    if (item.isStock) { stockConflict(res); return false; }
+    return true;
+  };
+
   // ── Assemblies ────────────────────────────────────────────────────────────
 
   const itemSchema = z.object({
@@ -495,12 +507,22 @@ export function registerCrmPriceBookRoutes(app: Express, getDevUser: GetUser): v
     // The price book is prices: a price-blind seat is refused, not shown an empty book.
     const ctx = await ctxFor(req, res, "seePrices");
     if (!ctx) return;
+    if (req.query.counts === "true") {
+      const [counts] = await db.select({
+        company: sql<number>`count(*) filter (where ${crmPbItems.isStock})::int`,
+        my: sql<number>`count(*) filter (where not ${crmPbItems.isStock})::int`,
+      }).from(crmPbItems).where(and(eq(crmPbItems.orgId, ctx.org.id), eq(crmPbItems.active, true)));
+      return res.json(counts);
+    }
     const q = String(req.query.q || "").trim();
     const where = [eq(crmPbItems.orgId, ctx.org.id), eq(crmPbItems.active, true)];
     if (q) where.push(or(ilike(crmPbItems.name, `%${q}%`), ilike(crmPbItems.code, `%${q}%`)) as any);
     if (req.query.categoryId) where.push(eq(crmPbItems.categoryId, String(req.query.categoryId)));
-    const rows = await db.select().from(crmPbItems).where(and(...where))
-      .orderBy(asc(crmPbItems.name)).limit(500);
+    // Cap each list independently so a large company catalog cannot hide personal templates.
+    const groups = req.query.stock === "true" ? [true] : req.query.stock === "false" ? [false] : [false, true];
+    const rows = (await Promise.all(groups.map((stock) => db.select().from(crmPbItems)
+      .where(and(...where, eq(crmPbItems.isStock, stock)))
+      .orderBy(asc(crmPbItems.name)).limit(500)))).flat().sort((a, b) => a.name.localeCompare(b.name));
     // Usage memory (pricebook-usage.ts): how often and at what price this org last billed each item.
     const usage = await loadPricebookUsage(ctx.org.id).catch(() => new Map());
     const cats = new Map((await db.select({ id: crmPbCategories.id, name: crmPbCategories.name }).from(crmPbCategories)
@@ -545,7 +567,7 @@ export function registerCrmPriceBookRoutes(app: Express, getDevUser: GetUser): v
         .where(and(eq(crmPbItems.orgId, ctx.org.id), sql`${crmPbItems.code} ~ '^[0-9]{1,9}$'`));
       code = String(Number(r?.n ?? 0) + 1);
     }
-    const [row] = await db.insert(crmPbItems).values({ ...item, code, orgId: ctx.org.id } as any).returning();
+    const [row] = await db.insert(crmPbItems).values({ ...item, code, isStock: false, orgId: ctx.org.id } as any).returning();
     if (parts?.length) {
       await db.insert(crmPbItemParts).values(parts.map((x, i) => ({
         ...x, orgId: ctx.org.id, itemId: row.id, sortOrder: i,
@@ -576,14 +598,55 @@ export function registerCrmPriceBookRoutes(app: Express, getDevUser: GetUser): v
     });
   });
 
+  app.post("/api/crm/pricebook/items/:id/save-as", async (req: any, res) => {
+    const ctx = await ctxFor(req, res, "managePriceBook");
+    if (!ctx) return;
+    const p = itemSchema.partial().extend({ name: itemSchema.shape.name }).safeParse(req.body);
+    if (!p.success) return res.status(400).json({ message: "Enter a name for your template.", issues: p.error.issues });
+    const result = await db.transaction(async (tx) => {
+      // Serialize copies within an org so simultaneous saves cannot take the same name.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${ctx.org.id}))`);
+      const [source] = await tx.select().from(crmPbItems)
+        .where(and(eq(crmPbItems.orgId, ctx.org.id), eq(crmPbItems.id, req.params.id)));
+      if (!source) return { status: 404, body: { message: "Item not found" } };
+      const [duplicate] = await tx.select({ id: crmPbItems.id }).from(crmPbItems)
+        .where(and(eq(crmPbItems.orgId, ctx.org.id), sql`lower(trim(${crmPbItems.name})) = lower(${p.data.name})`));
+      if (duplicate) return { status: 409, body: { message: "Choose a different name. That template name is already in use." } };
+      const originalParts = await tx.select().from(crmPbItemParts)
+        .where(and(eq(crmPbItemParts.orgId, ctx.org.id), eq(crmPbItemParts.itemId, source.id)))
+        .orderBy(asc(crmPbItemParts.sortOrder));
+      const { parts: edits, ...fields } = p.data;
+      const parts = edits ?? originalParts;
+      const merged = { ...source, ...fields };
+      const error = itemFormulaError(merged.qtyFormula, parts, knownSymbolsFor(merged.placeholders as any));
+      if (error) return { status: 400, body: { message: error } };
+      // The original code belongs to the original template. A changed code must be unique.
+      const code = fields.code && fields.code !== source.code ? fields.code : null;
+      if (code && await codeTakenBy(ctx.org.id, code)) return { status: 409, body: { message: "That code is already used." } };
+      const { id, createdAt, updatedAt, ...copy } = merged;
+      const [row] = await tx.insert(crmPbItems).values({ ...copy, code, isStock: false, active: true }).returning();
+      if (parts.length) await tx.insert(crmPbItemParts).values(parts.map((part, i) => {
+        const { id, createdAt, ...values } = part as typeof originalParts[number];
+        return { ...values, orgId: ctx.org.id, itemId: row.id, sortOrder: i };
+      }));
+      const accessories = await tx.select().from(crmPbItemAccessories)
+        .where(and(eq(crmPbItemAccessories.orgId, ctx.org.id), eq(crmPbItemAccessories.itemId, source.id)));
+      if (accessories.length) await tx.insert(crmPbItemAccessories).values(accessories.map(({ id, ...a }) => ({ ...a, itemId: row.id })));
+      return { status: 201, body: presentPbItem(row, ctx) };
+    });
+    if (result.status === 201) logPb(ctx, "created", "template", result.body as any, "pricebook_item");
+    res.status(result.status).json(result.body);
+  });
+
   app.patch("/api/crm/pricebook/items/:id", async (req: any, res) => {
     const ctx = await ctxFor(req, res, "managePriceBook");
     if (!ctx) return;
-    const p = itemSchema.partial().safeParse(req.body);
-    if (!p.success) return res.status(400).json({ message: "Invalid item", issues: p.error.issues });
     const [cur] = await db.select().from(crmPbItems)
       .where(and(eq(crmPbItems.orgId, ctx.org.id), eq(crmPbItems.id, req.params.id))).limit(1);
     if (!cur) return res.status(404).json({ message: "Item not found" });
+    if (cur.isStock) return stockConflict(res);
+    const p = itemSchema.partial().safeParse(req.body);
+    if (!p.success) return res.status(400).json({ message: "Invalid item", issues: p.error.issues });
     // Validate the formulas before they can poison an estimate.
     const formulaErr = itemFormulaError(p.data.qtyFormula, p.data.parts,
       knownSymbolsFor(p.data.placeholders !== undefined ? p.data.placeholders : cur.placeholders as any));
@@ -625,6 +688,7 @@ export function registerCrmPriceBookRoutes(app: Express, getDevUser: GetUser): v
   app.delete("/api/crm/pricebook/items/:id", async (req: any, res) => {
     const ctx = await ctxFor(req, res, "managePriceBook");
     if (!ctx) return;
+    if (!await editableItem(ctx.org.id, req.params.id, res)) return;
     const [row] = await db.update(crmPbItems).set({ active: false, updatedAt: new Date() })
       .where(and(eq(crmPbItems.orgId, ctx.org.id), eq(crmPbItems.id, req.params.id),
         eq(crmPbItems.active, true))).returning({ id: crmPbItems.id, name: crmPbItems.name });
@@ -644,6 +708,7 @@ export function registerCrmPriceBookRoutes(app: Express, getDevUser: GetUser): v
   app.post("/api/crm/pricebook/items/:id/accessories", async (req: any, res) => {
     const ctx = await ctxFor(req, res, "managePriceBook");
     if (!ctx) return;
+    if (!await editableItem(ctx.org.id, req.params.id, res)) return;
     const p = z.object({
       accessoryItemId: z.string().min(1),
       defaultIncluded: z.boolean().default(false),
@@ -672,6 +737,7 @@ export function registerCrmPriceBookRoutes(app: Express, getDevUser: GetUser): v
   app.delete("/api/crm/pricebook/items/:id/accessories/:accessoryId", async (req: any, res) => {
     const ctx = await ctxFor(req, res, "managePriceBook");
     if (!ctx) return;
+    if (!await editableItem(ctx.org.id, req.params.id, res)) return;
     const gone = await db.delete(crmPbItemAccessories)
       .where(and(eq(crmPbItemAccessories.orgId, ctx.org.id),
         eq(crmPbItemAccessories.itemId, req.params.id),
@@ -928,7 +994,7 @@ export function registerCrmPriceBookRoutes(app: Express, getDevUser: GetUser): v
     ] as any).returning();
 
     const [asm] = await db.insert(crmPbItems).values({
-      orgId: ctx.org.id, categoryId: cat.id, code: "RR-ARCH-1L",
+      orgId: ctx.org.id, isStock: true, categoryId: cat.id, code: "RR-ARCH-1L",
       name: "Re-roof, architectural, 1 layer tear-off",
       description:
         "Complete tear-off and re-roof with architectural laminated shingles.\n" +

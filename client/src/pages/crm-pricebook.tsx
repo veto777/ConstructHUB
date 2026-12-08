@@ -1,3 +1,4 @@
+import { PricebookSaveAsDialog } from "@/components/pricebook-save-as-dialog";
 import { useEffect, useState } from "react";
 import { useQuery, useMutation, keepPreviousData } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
@@ -228,10 +229,11 @@ export default function CrmPriceBookPage() {
   const [catId, setCatId] = useState("all");
   const filtering = !!qDebounced || catId !== "all";
   const { data: categories } = useQuery<any[]>({ queryKey: ["/api/crm/pricebook/categories"] });
-  const { data: items, isLoading: itemsLoading, isError: itemsError } = useQuery<any[]>({
-    queryKey: ["/api/crm/pricebook/items", { q: qDebounced, categoryId: catId }],
+  const [templateList, setTemplateList] = useState("company");
+  const { data: fetchedItems, isLoading: itemsLoading, isError: itemsError } = useQuery<any[]>({
+    queryKey: ["/api/crm/pricebook/items", { q: qDebounced, categoryId: catId, stock: templateList === "company" }],
     queryFn: async () => {
-      const sp = new URLSearchParams();
+      const sp = new URLSearchParams({ stock: String(templateList === "company") });
       if (qDebounced) sp.set("q", qDebounced);
       if (catId !== "all") sp.set("categoryId", catId);
       const qs = sp.toString();
@@ -241,6 +243,12 @@ export default function CrmPriceBookPage() {
     },
     placeholderData: keepPreviousData,
   });
+  const items = fetchedItems?.filter((item) => !!item.isStock === (templateList === "company"));
+  const { data: templateCounts } = useQuery<{ company: number; my: number }>({
+    queryKey: ["/api/crm/pricebook/items", { counts: true }],
+    queryFn: async () => (await apiRequest("GET", "/api/crm/pricebook/items?counts=true")).json(),
+  });
+  const myCount = templateCounts?.my ?? 0;
   const { data: materials, isLoading: matsLoading, isError: matsError } =
     useQuery<any[]>({ queryKey: ["/api/crm/pricebook/materials"] });
   const { data: labor, isLoading: laborLoading, isError: laborError } =
@@ -363,9 +371,9 @@ export default function CrmPriceBookPage() {
   };
   // dlg.id null → creating; otherwise editing that item. origMode is the
   // item's saved mode, kept selectable even when the dialog can't edit it.
-  const [dlg, setDlg] = useState<{ id: string | null; origMode?: string; form: typeof emptyItemForm } | null>(null);
+  const [dlg, setDlg] = useState<{ id: string | null; isStock?: boolean; originalName?: string; origMode?: string; form: typeof emptyItemForm } | null>(null);
   const openEdit = (i: any) => setDlg({
-    id: i.id,
+    id: i.id, isStock: !!i.isStock, originalName: i.name,
     origMode: i.pricingMode,
     form: {
       name: i.name ?? "", code: i.code ?? "", unit: i.unit ?? "ea",
@@ -386,29 +394,35 @@ export default function CrmPriceBookPage() {
   const priceMissing = !!dlg && seePrices && (
     (dlg.form.pricingMode === "flat" && !dlg.form.flatPrice.trim()) ||
     (dlg.form.pricingMode === "per_sqft" && !dlg.form.ratePerSqft.trim()));
+  const [saveAsFields, setSaveAsFields] = useState<Record<string, unknown> | null>(null);
+  const itemBody = () => {
+    if (!dlg) throw new Error("No item");
+    const body: any = {
+      name: dlg.form.name.trim(), code: dlg.form.code.trim() || null,
+      unit: dlg.form.unit, pricingMode: dlg.form.pricingMode,
+      description: dlg.form.description || null,
+    };
+    const opt = (v: string) => (v.trim() === "" ? null : cents(v));
+    if (dlg.form.pricingMode === "flat") {
+      if (seePrices) body.flatPriceCents = opt(dlg.form.flatPrice);
+      if (seeCosts) body.flatCostCents = opt(dlg.form.flatCost);
+    }
+    if (dlg.form.pricingMode === "per_sqft") {
+      if (seePrices) body.rateCentsPerSqft = opt(dlg.form.ratePerSqft);
+      body.sqftMetric = dlg.form.sqftMetric === "auto" ? null : dlg.form.sqftMetric;
+    }
+    return body;
+  };
   const saveItem = useMutation({
     mutationFn: async () => {
       if (!dlg) throw new Error("No item");
-      const body: any = {
-        name: dlg.form.name.trim(), code: dlg.form.code.trim() || null,
-        unit: dlg.form.unit, pricingMode: dlg.form.pricingMode,
-        description: dlg.form.description || null,
-      };
-      const opt = (v: string) => (v.trim() === "" ? null : cents(v));
-      if (dlg.form.pricingMode === "flat") {
-        if (seePrices) body.flatPriceCents = opt(dlg.form.flatPrice);
-        if (seeCosts) body.flatCostCents = opt(dlg.form.flatCost);
-      }
-      if (dlg.form.pricingMode === "per_sqft") {
-        if (seePrices) body.rateCentsPerSqft = opt(dlg.form.ratePerSqft);
-        body.sqftMetric = dlg.form.sqftMetric === "auto" ? null : dlg.form.sqftMetric;
-      }
+      const body = itemBody();
       const r = await apiRequest(dlg.id ? "PATCH" : "POST",
         dlg.id ? `/api/crm/pricebook/items/${dlg.id}` : "/api/crm/pricebook/items", body);
       return r.json();
     },
     onSuccess: () => {
-      invalidate(); setDlg(null);
+      invalidate(); setDlg(null); setTemplateList("my");
       toast({ title: dlg?.id ? "SKU updated" : "SKU added" });
     },
     onError: fail("Could not save"),
@@ -495,7 +509,7 @@ export default function CrmPriceBookPage() {
         title="Price book"
         infoKey="pricebook"
         subtitle="Price each SKU once, then estimate by quantity. Waste factors are a real field, not a formula trick."
-        actions={canManage && !itemsLoading && !filtering && !items?.length ? (
+        actions={canManage && !itemsLoading && !filtering && !(templateCounts?.company || templateCounts?.my) ? (
           <Button variant="outline" onClick={() => seed.mutate()} disabled={seed.isPending} data-testid="button-seed-pb">
             {seed.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Sparkles className="h-4 w-4 mr-2" />}
             Add starter roofing set
@@ -515,6 +529,12 @@ export default function CrmPriceBookPage() {
         </TabsList>
 
         <TabsContent value="items" className="mt-4 space-y-3">
+          <Tabs value={templateList} onValueChange={setTemplateList}>
+            <TabsList aria-label="Template lists">
+              <TabsTrigger value="company" data-testid="tab-company-templates">Company templates</TabsTrigger>
+              <TabsTrigger value="my" data-testid="tab-my-templates">My templates{myCount > 0 ? ` (${myCount})` : ""}</TabsTrigger>
+            </TabsList>
+          </Tabs>
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[200px]">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
@@ -608,7 +628,8 @@ export default function CrmPriceBookPage() {
                               onConfirm: () => delItem.mutate(i.id),
                             });
                           }}
-                          disabled={delItem.isPending}
+                          disabled={delItem.isPending || i.isStock}
+                          title={i.isStock ? "Company templates can't be deleted" : undefined}
                           aria-label={`Delete ${i.name}`} data-testid={`button-delete-item-${i.id}`}>
                           <Trash2 className="h-4 w-4 text-destructive" />
                         </Button>
@@ -1047,7 +1068,7 @@ export default function CrmPriceBookPage() {
           )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setDlg(null)} data-testid="button-cancel-item">Cancel</Button>
-            <Button disabled={!dlg?.form.name.trim() || priceMissing || saveItem.isPending} onClick={() => saveItem.mutate()}
+            <Button disabled={!dlg?.form.name.trim() || priceMissing || saveItem.isPending} onClick={() => dlg?.isStock ? setSaveAsFields(itemBody()) : saveItem.mutate()}
               data-testid="button-save-item">
               {saveItem.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
               {dlg?.id ? "Save changes" : "Add SKU"}
@@ -1126,6 +1147,11 @@ export default function CrmPriceBookPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {saveAsFields && dlg?.id && <PricebookSaveAsDialog itemId={dlg.id} originalName={dlg.originalName ?? dlg.form.name}
+        fields={saveAsFields} onCancel={() => setSaveAsFields(null)} onSaved={() => {
+          setSaveAsFields(null); setDlg(null); setTemplateList("my"); invalidate();
+          toast({ title: "Saved to My templates" });
+        }} />}
     </CrmPage>
   );
 }

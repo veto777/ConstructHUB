@@ -319,6 +319,7 @@ async function cleanDescriptions(): Promise<void> {
     const r = await pool.query(
       `UPDATE ${table} SET description = regexp_replace(description, $2, ''), updated_at = now()
         WHERE org_id = $1 AND description ~ $2
+          ${table === "crm_pb_items" ? "AND is_stock = false" : ""}
         RETURNING id`,
       [ORG_ID, PROVENANCE_SUFFIX_SQL],
     );
@@ -445,8 +446,8 @@ async function main() {
         const ex = await pool.query(`SELECT id FROM crm_pb_items WHERE org_id=$1 AND code=$2`, [ORG_ID, code]);
         if (!ex.rows.length) {
           await pool.query(
-            `INSERT INTO crm_pb_items (org_id, category_id, code, name, description, unit, pricing_mode, flat_price_cents, custom_fields)
-             VALUES ($1,$2,$3,$4,$5,$6,'flat',$7,$8)`,
+            `INSERT INTO crm_pb_items (org_id, category_id, code, name, description, unit, pricing_mode, flat_price_cents, custom_fields, is_stock)
+             VALUES ($1,$2,$3,$4,$5,$6,'flat',$7,$8,true)`,
             [ORG_ID, catId.get(g.category)!, code, name, description, unit, price, hcpStats],
           );
           stats.created++;
@@ -454,8 +455,8 @@ async function main() {
         }
         const u = await pool.query(
           `UPDATE crm_pb_items SET category_id=$3, name=$4, description=$5, unit=$6, pricing_mode='flat',
-             flat_price_cents=$7, custom_fields=$8, updated_at=now()
-           WHERE org_id=$1 AND code=$2
+             flat_price_cents=$7, custom_fields=$8, is_stock=true, updated_at=now()
+           WHERE org_id=$1 AND code=$2 AND is_stock = false
              AND (name IS DISTINCT FROM $4 OR description IS DISTINCT FROM $5 OR flat_price_cents IS DISTINCT FROM $7
                   OR custom_fields IS DISTINCT FROM $8::jsonb OR unit IS DISTINCT FROM $6 OR category_id IS DISTINCT FROM $3)
            RETURNING id`,
