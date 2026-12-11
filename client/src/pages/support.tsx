@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { copyrightNotice } from "@/lib/marketing";
+import { BRAND_NAME, BUSINESS_ADDRESS, copyrightNotice } from "@/lib/marketing";
 import { LegalPage } from "@/components/legal-page";
 import { inNativeApp } from "@/lib/app-shell";
 
@@ -30,6 +30,9 @@ export default function SupportPage() {
         <p className="mb-3">
           Email {mail} from the address on your account and tell us what you were doing, on which page or screen, and
           what you expected to happen. A screenshot helps. We answer every message by email.
+        </p>
+        <p className="mb-3" data-testid="text-support-address">
+          Mailing address: {BRAND_NAME}, {BUSINESS_ADDRESS}.
         </p>
       </section>
 

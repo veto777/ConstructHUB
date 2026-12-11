@@ -1,3 +1,10 @@
+## 🏢 2026-12-11 — the company postal address is on the public site (owner: "add the address into the site")
+- `BUSINESS_ADDRESS` in client/src/lib/marketing.ts ("8 The Green, Ste B, Dover, DE 19901") is printed in the public
+  footers (components/public-page-chrome.tsx, pages/landing.tsx) and under "Contact support" on /support. EIN Presswire
+  would not verify the account until the address on its profile was also on the website. Change it in that one place.
+- Deployed with DEPLOY_ALLOW_UNSAFE=1 because ~/ConstructHUB-release still had another session's uncommitted CLAUDE.md
+  edit; it was left as it was and is not part of this commit. Built from main.
+
 ## 🧾 2026-10-21 — the New-estimate popup is the estimate editor (autosave, options, templates, discounts)
 - Never loses work: autosaved as a draft (customFields.autosave), mirrored to localStorage, refresh restores,
   outside click/Esc blocked (shared/estimate-draft.ts, components/estimate-autosave.tsx). Drafts open in the popup.

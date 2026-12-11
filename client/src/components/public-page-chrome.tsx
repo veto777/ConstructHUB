@@ -15,7 +15,7 @@ import { inNativeApp } from "@/lib/app-shell";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { SiteNavBar } from "@/components/site-nav";
-import { copyrightNotice } from "@/lib/marketing";
+import { BRAND_NAME, BUSINESS_ADDRESS, copyrightNotice } from "@/lib/marketing";
 import { reportIssueHref } from "@/lib/report-issue-link";
 import { SocialLinks } from "@/components/social-links";
 
@@ -104,7 +104,8 @@ export function PublicPageFooter() {
           <a href="/privacy" className="hover:text-mkt-navy-ink transition-colors">Privacy</a>
         </div>
         <SocialLinks tone="navy" className="mt-3" testId="social-public-footer" />
-        <p className="mt-2">{copyrightNotice()}</p>
+        <p className="mt-2" data-testid="text-footer-address">{BRAND_NAME} · {BUSINESS_ADDRESS}</p>
+        <p className="mt-1">{copyrightNotice()}</p>
       </footer>
     );
   }
@@ -131,7 +132,8 @@ export function PublicPageFooter() {
       </div>
       <FooterGuides className="mt-2" />
       <SocialLinks tone="navy" className="mt-3" testId="social-public-footer" />
-      <p className="mt-2">{copyrightNotice()}</p>
+      <p className="mt-2" data-testid="text-footer-address">{BRAND_NAME} · {BUSINESS_ADDRESS}</p>
+        <p className="mt-1">{copyrightNotice()}</p>
     </footer>
   );
 }

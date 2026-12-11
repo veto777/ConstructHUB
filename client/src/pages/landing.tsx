@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { SHOW_COMPETITOR_INTEL } from "@/lib/features";
 import { GROWTH_TOOLS } from "@/lib/growth-tools";
-import { BRAND_NAME, copyrightNotice, formatCount, usePermitDirectoryCounts } from "@/lib/marketing";
+import { BRAND_NAME, BUSINESS_ADDRESS, copyrightNotice, formatCount, usePermitDirectoryCounts } from "@/lib/marketing";
 import { SiteNavBar } from "@/components/site-nav";
 import { PLANS, PLAN_KEYS, ANNUAL_MONTHS, TRIAL_DAYS } from "@shared/plans";
 import { AGENCY_ONLY_MODULES, SALES_HREF, SALES_REP_LABEL, TRIAL_LABEL, formatUsd, joinNames } from "@shared/plan-copy";
@@ -644,7 +644,11 @@ export default function LandingPage() {
               <span aria-hidden className="opacity-40">·</span>
               <a href="/data-deletion" className="hover:text-mkt-navy-ink transition-colors" data-testid="link-footer-data-deletion">Data Deletion</a>
             </div>
-            <p className="text-[13px] text-mkt-navy-muted">{copyrightNotice()}</p>
+            <p className="text-[13px] text-mkt-navy-muted">
+              <span data-testid="text-footer-address">{BUSINESS_ADDRESS}</span>
+              <span aria-hidden className="opacity-40 mx-2">·</span>
+              {copyrightNotice()}
+            </p>
           </div>
           <FooterGuides className="mt-4 text-[13px] text-mkt-navy-muted" />
           <SocialLinks tone="navy" className="mt-4" testId="social-landing-footer" />
